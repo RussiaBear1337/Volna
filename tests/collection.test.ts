@@ -55,7 +55,7 @@ test('keeps APIBay results visible before the second provider finishes', async (
     finish = resolve
   })
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('thepiratebay.zone'))
+    if (url.includes('solidtorrents.to'))
       return Response.json([{ info_hash: 'f'.repeat(40), name: 'North - Blue [FLAC]', seeders: 20 }])
     return delayed
   })

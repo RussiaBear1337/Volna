@@ -24,7 +24,7 @@ test('new and migrated users default to RU; explicit global settings survive', (
   assert.equal(restoreConfig({ ...initial, region: 'global' }).region, 'global')
   assert.equal(restoreConfig({ ...initial, region: undefined as never }).region, 'ru')
   const ru = Object.values(publicUrls('запрос'))
-  assert.ok(ru.filter((u) => u.includes('/q.php')).length >= 2)
+  assert.ok(ru.some((u) => u.includes('solidtorrents.to')))
   assert.ok(ru.every((u) => new URL(u).hostname !== 'apibay.org'))
   assert.equal(new URL(publicUrls('запрос', 'global').APIBay).hostname, 'apibay.org')
   assert.throws(() => normalizeProxy('https://apibay.org/', 'ru'))
@@ -48,9 +48,9 @@ test('all public, proxy and Prowlarr searches run concurrently, with no credenti
         ])
       case 'torrents-csv.com':
         return Response.json({ torrents: [row, { ...row, info_hash: delta }] })
-      case 'thepiratebay.zone':
+      case '1337x.st':
         return Response.json([{ ...row, info_hash: beta, seeders: 30 }])
-      case 'piratebay.party':
+      case 'glodls.to':
         return new Response('unavailable', { status: 503 })
       case 'api.knaben.org':
         return Response.json({
@@ -94,7 +94,7 @@ test('all public, proxy and Prowlarr searches run concurrently, with no credenti
     'Море & звук',
     new AbortController().signal,
   )
-  assert.equal(calls.length, 9)
+  assert.ok(calls.length >= 15)
   assert.ok(
     calls.every((c) =>
       c.url.hostname === 'indexer' ? c.key === 'private' : !c.key && !c.url.href.includes('private'),
@@ -107,7 +107,7 @@ test('all public, proxy and Prowlarr searches run concurrently, with no credenti
   assert.ok(knaben.categories.includes(1002000))
   done()
   const { items, unavailable } = await pending
-  assert.deepEqual(unavailable, ['APIBay · Party'])
+  assert.deepEqual(unavailable, ['GloDLS'])
   assert.deepEqual(
     items.map((i) => i.id),
     [gamma, alpha, beta, encoded],

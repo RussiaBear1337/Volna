@@ -3,6 +3,7 @@ import { native, probe, search, resolveRelease, type Config } from './api'
 import { identify, labels, enrichAlbum, type Metadata } from './art'
 import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
+import { releaseCaution, type Caution } from './surround'
 import { demo } from './demo'
 
 export function useLibrary(config: Config, query: string, refresh: number, surround = false) {
@@ -11,11 +12,12 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
   const [loading, setLoading] = useState(!config.demo)
   const [failure, setFailure] = useState(false)
   const enqueue = useRef<(row: Release) => void>(() => {})
+  const flagged = useRef(new Map<string, Caution>())
   const hidden = useRef(new Set<string>())
   useEffect(() => {
     if (native && !config.demo && /^http:\/\/(?:127\.0\.0\.1|localhost):8090\/?$/.test(config.torr))
       void service.ensureLocalServer().catch(() => {})
-  }, [config])
+  }, [config.demo, config.torr])
   useEffect(() => {
     const controller = new AbortController()
     const signal = controller.signal
@@ -63,7 +65,9 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
       signal,
       (rows) => {
         if (signal.aborted) return
-        const visible = rows.filter((r) => !hidden.current.has(r.id))
+        const visible = rows
+          .filter((r) => !hidden.current.has(r.id))
+          .map((r) => (flagged.current.has(r.id) ? { ...r, caution: flagged.current.get(r.id) } : r))
         set((previous) => {
           const opened = new Map(previous.filter((r) => r.albums.length).map((r) => [r.id, r]))
           return visible.map((r) => {
@@ -90,19 +94,43 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
         if (!signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [config, query, refresh, surround])
+  }, [
+    config.torr,
+    config.proxy,
+    config.indexer,
+    config.provider,
+    config.key,
+    config.region,
+    config.demo,
+    query,
+    refresh,
+    surround,
+  ])
   function hide(id: string) {
     hidden.current.add(id)
     set((rows) => rows.filter((r) => r.id !== id))
   }
+  function flag(id: string, reason: Caution) {
+    if (flagged.current.has(id)) return
+    flagged.current.set(id, reason)
+    set((rows) => rows.map((r) => (r.id === id ? { ...r, caution: reason } : r)))
+  }
   function update(r: Release) {
+    const reason = releaseCaution(r)
+    if (reason) flagged.current.set(r.id, reason)
     set((rows) =>
       rows.map((card) =>
-        card.id === r.id ? { ...r, cover: r.cover || card.cover || r.albums[0]?.cover } : card,
+        card.id === r.id
+          ? {
+              ...r,
+              caution: flagged.current.get(r.id) ?? r.caution,
+              cover: r.cover || card.cover || r.albums[0]?.cover,
+            }
+          : card,
       ),
     )
   }
-  return { enqueue, results: config.demo ? demo : results, loading, message, failure, hide, update }
+  return { enqueue, flag, results: config.demo ? demo : results, loading, message, failure, hide, update }
 }
 
 export type Selection = {

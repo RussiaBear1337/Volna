@@ -9,6 +9,9 @@ import { Sheet } from './DeviceActions'
 
 const formats: Record<string, string> = {
   MP3: 'audio/mpeg',
+  MP4: 'audio/mp4',
+  MKA: 'audio/x-matroska',
+  MKV: 'video/x-matroska',
   FLAC: 'audio/flac',
   ALAC: 'audio/mp4',
   M4A: 'audio/mp4',
@@ -102,7 +105,8 @@ export function CastSheet({ p }: { p: Player }) {
         local: track.local,
         bytes: track.bytes,
         cover: await jpeg(track.art || artFor(album)),
-        mime: formats[track.codec] || 'audio/x-unknown',
+        mime:
+          formats[track.file.split('.').at(-1)!.toUpperCase()] || formats[track.codec] || 'audio/x-unknown',
         artist: track.artist || album.artist,
         album: track.albumName || album.name,
         title: track.name,

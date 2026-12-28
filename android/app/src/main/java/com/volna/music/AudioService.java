@@ -13,14 +13,18 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.*;
 import android.util.Base64;
+
 import androidx.core.content.ContextCompat;
+
 import com.getcapacitor.JSObject;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.videolan.libvlc.LibVLC;
 import org.videolan.libvlc.Media;
 import org.videolan.libvlc.MediaPlayer;
 import org.videolan.libvlc.interfaces.IMedia;
+
 import java.io.*;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +57,39 @@ public class AudioService extends Service {
     private long startOffset;
     private String token = "", error = "";
     private String warmed = "";
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private long lastMove, lastPosition;
+    private static final long STALL_MS = 12000;
+    private final Runnable watchdog =
+            new Runnable() {
+                public void run() {
+                    if (active != AudioService.this || tracks == null || !(playing || loading))
+                        return;
+                    long time = player.getTime();
+                    long now = SystemClock.elapsedRealtime();
+                    if (time > 0 && time != lastPosition) {
+                        lastPosition = time;
+                        lastMove = now;
+                    }
+                    if (now - lastMove >= STALL_MS) {
+                        fail(
+                                "TorrServe не отвечает 12 секунд. Проверьте сеть и нажмите"
+                                    + " воспроизведение ещё раз.");
+                        player.stop();
+                        return;
+                    }
+                    timer.postDelayed(this, Math.min(500, STALL_MS - (now - lastMove)));
+                }
+            };
+
+    private void watch() {
+        timer.removeCallbacks(watchdog);
+        if (track().optString("local").isEmpty() && track().optString("url").startsWith("http")) {
+            lastPosition = player.getTime();
+            lastMove = SystemClock.elapsedRealtime();
+            timer.postDelayed(watchdog, 500);
+        }
+    }
 
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context ctx, Intent intent) { command("pause", 0); }
@@ -82,7 +119,9 @@ public class AudioService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setOnAudioFocusChangeListener(listener).build();
         }
-        wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Volna:playback");
+        wake =
+                getSystemService(PowerManager.class)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Volna:playback");
         ContextCompat.registerReceiver(this, unplugged, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED);
         showApp = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class),
@@ -98,7 +137,11 @@ public class AudioService extends Service {
             @Override public void onStop() { stopSelf(); }
         });
         session.setActive(true);
-        vlc = new LibVLC(this, new java.util.ArrayList<>(Arrays.asList("--no-video","--network-caching=900")));
+        vlc =
+                new LibVLC(
+                        this,
+                        new java.util.ArrayList<>(
+                                Arrays.asList("--no-video", "--network-caching=900")));
         player = new MediaPlayer(vlc);
         player.setEventListener(this::onEvent);
     }
@@ -125,7 +168,8 @@ public class AudioService extends Service {
     private Bitmap cover(String source) {
         try {
             if (source.matches("/demo/[0-9]\\.webp")) {
-                try (InputStream stream = getAssets().open("public"+source)) { return BitmapFactory.decodeStream(stream); }
+                try (InputStream stream = getAssets().open("public" + source)) {
+                    return BitmapFactory.decodeStream(stream); }
             }
             if (source.startsWith("data:image/")) {
                 byte[] bytes = Base64.decode(source.substring(source.indexOf(',')+1), Base64.DEFAULT);
@@ -138,6 +182,7 @@ public class AudioService extends Service {
     private JSONObject track() { return tracks.optJSONObject(index); }
 
     private void open(int position) {
+        timer.removeCallbacks(watchdog);
         index = position;
         if(album.optBoolean("playlist")) art=cover(track().optString("art"));
         startOffset = 0;
@@ -162,14 +207,16 @@ public class AudioService extends Service {
             if (url.matches("/demo/[0-2]\\.mp3")) {
                 File local = new File(getCacheDir(), Uri.parse(url).getLastPathSegment());
                 if (local.length() != track().optLong("bytes")) {
-                    try (InputStream in = getAssets().open("public"+url); FileOutputStream out = new FileOutputStream(local)) {
+                    try (InputStream in = getAssets().open("public" + url);
+                            FileOutputStream out = new FileOutputStream(local)) {
                         byte[] buf = new byte[16384];
                         int n;
                         while ((n = in.read(buf)) != -1) out.write(buf,0,n);
                     }
                 }
                 uri = Uri.fromFile(local);
-            } else if (url.startsWith("http://") || url.startsWith("https://")) uri = Uri.parse(url);
+            } else if (url.startsWith("http://") || url.startsWith("https://"))
+                uri = Uri.parse(url);
             else throw new IOException("Invalid stream");
             Media media = new Media(vlc, uri);
             player.setMedia(media);
@@ -188,11 +235,15 @@ public class AudioService extends Service {
         }
         if (!wake.isHeld()) wake.acquire();
         loading = true;
+        watch();
         player.play();
         publish();
     }
 
-    private void releaseWake() { if (wake.isHeld()) wake.release(); }
+    private void releaseWake() {
+        timer.removeCallbacks(watchdog);
+        if (wake.isHeld()) wake.release();
+    }
 
     private void pause() {
         if (tracks == null) return;
@@ -213,7 +264,8 @@ public class AudioService extends Service {
         if (tracks == null) return;
         interrupted = false;
         switch (action) {
-            case "play": if (ended || !error.isEmpty()) open(index); else if (!playing && !loading) resume(); break;
+            case "play":
+                if (ended || !error.isEmpty()) open(index); else if (!playing && !loading) resume(); break;
             case "pause": pause(); break;
             case "next": open((index+1) % tracks.length()); break;
             case "prev": open((index+tracks.length()-1) % tracks.length()); break;
@@ -224,7 +276,7 @@ public class AudioService extends Service {
     }
 
     private void onEvent(MediaPlayer.Event event) {
-        if (active != this || tracks == null) return;
+        if (active != this || tracks == null || !error.isEmpty()) return;
         switch (event.type) {
             case MediaPlayer.Event.Playing:
                 playing = true;
@@ -237,33 +289,61 @@ public class AudioService extends Service {
                 publish();
                 if (index+1 < tracks.length()) {
                     String next = tracks.optJSONObject(index+1).optString("url");
-                    if (tracks.optJSONObject(index+1).optString("local").isEmpty() && next.startsWith("http") && !next.equals(warmed)) {
+                    if (tracks.optJSONObject(index + 1).optString("local").isEmpty()
+                            && next.startsWith("http")
+                            && !next.equals(warmed)) {
                         warmed = next;
-                        preload.execute(() -> {
-                            try { VolnaAudio.readRange(next.replace("&play","&preload&stat"), 0, 4096); }
-                            catch (IOException ignored) { /* A cold start is still possible. */ }
-                        });
+                        preload.execute(
+                                () -> {
+                                    try {
+                                        VolnaAudio.readRange(
+                                                next.replace("&play", "&preload&stat"), 0, 4096);
+                                    } catch (IOException ignored) {
+                                        /* A cold start is still possible. */
+                                    }
+                                });
                     }
                 }
                 break;
             case MediaPlayer.Event.Paused: playing = loading = false; releaseWake(); publish(); break;
             case MediaPlayer.Event.LengthChanged: publish(); break;
             case MediaPlayer.Event.EndReached:
+                if (track().optString("local").isEmpty()
+                        && track().optString("url").startsWith("http")
+                        && player.getLength() > Math.max(player.getTime(), lastPosition) + 3000
+                        && Math.max(player.getTime(), lastPosition) > 0) {
+                    fail("Поток TorrServe оборвался. Проверьте соединение и повторите запуск.");
+                    break;
+                }
                 if (index+1 < tracks.length()) open(index+1);
                 else { ended = true; playing = loading = false; releaseWake(); publish(); }
                 break;
-            case MediaPlayer.Event.EncounteredError: fail("Ошибка декодера или потока TorrServe"); break;
+            case MediaPlayer.Event.EncounteredError:
+                fail("Ошибка декодера или потока TorrServe");
+                break;
         }
     }
 
     // Only send compact codec identifiers to the WebView, never a localized VLC description.
     static String codecTag(String raw) {
         String tag = raw.trim().toUpperCase(java.util.Locale.ROOT);
-        if (tag.contains("FLAC") || tag.contains("FREE LOSSLESS") || tag.contains("FREE KOSSLESS")) return "FLAC";
+        if (tag.contains("TRUEHD") || tag.equals("TRHD")) return "TrueHD";
+        if (tag.contains("DTS-HD")) return "DTS-HD";
+        if (tag.contains("DTS")) return "DTS";
+        if (tag.contains("E-AC-3") || tag.contains("EAC3") || tag.contains("EC-3")) return "EAC3";
+        if (tag.contains("FLAC") || tag.contains("FREE LOSSLESS") || tag.contains("FREE KOSSLESS"))
+            return "FLAC";
         if (tag.contains("ALAC") || tag.contains("APPLE LOSSLESS")) return "ALAC";
-        if (tag.contains("MP3") || tag.contains("MPGA") || tag.contains("LAYER III") || tag.contains("LAYER 3")) return "MP3";
-        if (tag.contains("AAC") || tag.contains("MP4A") || tag.contains("ADVANCED AUDIO CODING")) return "AAC";
-        if (tag.contains("DSD") || tag.contains("DSF") || tag.contains("DFF") || tag.contains("DIRECT STREAM DIGITAL")) return "DSD";
+        if (tag.contains("MP3")
+                || tag.contains("MPGA")
+                || tag.contains("LAYER III")
+                || tag.contains("LAYER 3")) return "MP3";
+        if (tag.contains("AAC") || tag.contains("MP4A") || tag.contains("ADVANCED AUDIO CODING"))
+            return "AAC";
+        if (tag.contains("DSD")
+                || tag.contains("DSF")
+                || tag.contains("DFF")
+                || tag.contains("DIRECT STREAM DIGITAL")) return "DSD";
         if (tag.contains("VORBIS") || tag.contains("OGG")) return "OGG";
         if (tag.contains("OPUS")) return "OPUS";
         if (tag.contains("WAVPACK")) return "WV";
@@ -312,12 +392,18 @@ public class AudioService extends Service {
         String artist = track().optString("artist",album.optString("artist"));
         boolean busy = loading || playing;
         int state = loading ? PlaybackState.STATE_BUFFERING : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
-        session.setMetadata(new MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE,name)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM,track().optString("albumName",album.optString("name")))
-            .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
-            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,player.getLength())).build());
+        session.setMetadata(
+                new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, name)
+                        .putString(
+                                MediaMetadata.METADATA_KEY_ALBUM,
+                                track().optString("albumName", album.optString("name")))
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                        .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                        .putLong(
+                                MediaMetadata.METADATA_KEY_DURATION,
+                                Math.max(0, player.getLength()))
+                        .build());
         session.setPlaybackState(new PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE |
                 PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)

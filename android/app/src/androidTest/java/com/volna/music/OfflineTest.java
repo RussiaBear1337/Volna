@@ -120,6 +120,12 @@ public class OfflineTest {
             waitForPage(app, "document.querySelector('nav')");
             evaluate(app, "document.querySelector('nav button:last-child').click();true");
             waitForPage(app, "document.querySelector('.settings .mode-toggle')");
+            waitForPage(
+                    app,
+                    "document.querySelector('.settings .version')?.textContent.includes('Volna"
+                        + " Lite')");
+            evaluate(app, "document.querySelector('.settings .fake-toggle').click();true");
+            waitForPage(app, "document.querySelector('.settings .fake-toggle[aria-checked=true]')");
             // Persist an explicit static theme and surface across the flavor change.
             evaluate(
                     app,
@@ -127,7 +133,10 @@ public class OfflineTest {
                         + " button')).find(e=>e.textContent==='OLED').click();true");
             waitForPage(app, "document.querySelector('.app[data-mode=static][data-surface=oled]')");
             evaluate(app, "document.querySelector('.settings .mode-toggle').click();true");
-            waitForPage(app, "document.querySelector('.settings [aria-checked=true]')");
+            waitForPage(
+                    app,
+                    "document.querySelector('.settings"
+                        + " .mode-toggle:first-of-type[aria-checked=true]')");
             evaluate(app, "document.querySelector('.settings .primary').click();true");
             waitForPage(app, "document.querySelector('.card .like:enabled')");
             evaluate(app, "document.querySelector('.card .like').click();true");
@@ -147,6 +156,12 @@ public class OfflineTest {
             waitForPage(app, "document.querySelector('.app[data-mode=static][data-surface=oled]')");
             evaluate(app, "document.querySelector('nav button:nth-child(3)').click();true");
             waitForPage(app, "document.querySelector('.saved-card h2')?.textContent==='Tidal'");
+            evaluate(app, "document.querySelector('nav button:last-child').click();true");
+            waitForPage(
+                    app,
+                    "document.querySelector('.settings .version')?.textContent.includes('Volna"
+                        + " Full')");
+            waitForPage(app, "document.querySelector('.settings .fake-toggle[aria-checked=true]')");
         }
     }
 

@@ -1,5 +1,6 @@
 export function codecTag(value?: string, fallback?: string): string {
   const codec = (value || '').trim().toUpperCase()
+  if (/E-?AC-?3|EC-3|EAC3|DD\+/.test(codec)) return 'EAC3'
   if (/TRUE[ .-]?HD|^TRHD/.test(codec)) return 'TrueHD'
   if (/DTS[ .-]?HD/.test(codec)) return 'DTS-HD'
   if (/DTS/.test(codec)) return 'DTS'

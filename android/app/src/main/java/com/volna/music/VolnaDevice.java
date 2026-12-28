@@ -17,6 +17,14 @@ import java.nio.charset.StandardCharsets;
 @CapacitorPlugin(name = "VolnaDevice")
 public final class VolnaDevice extends Plugin {
     @PluginMethod
+    public void edition(PluginCall call) {
+        call.resolve(
+                new JSObject()
+                        .put("full", "full".equals(BuildConfig.FLAVOR))
+                        .put("version", BuildConfig.VERSION_NAME));
+    }
+
+    @PluginMethod
     public void copy(PluginCall call) {
         getActivity()
                 .runOnUiThread(

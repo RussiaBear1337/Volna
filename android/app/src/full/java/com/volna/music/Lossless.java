@@ -1,14 +1,10 @@
 package com.volna.music;
 
-import android.app.Activity;
 import android.content.*;
 import android.graphics.*;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
-import android.provider.DocumentsContract;
 import android.util.Base64;
-
-import androidx.activity.result.ActivityResult;
 
 import com.antonkarpenko.ffmpegkit.*;
 import com.getcapacitor.*;
@@ -22,16 +18,12 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
-/** Only included in the Full source set. The user grants access to Music/Volna once. */
+/** Only included in the Full source set. */
 @CapacitorPlugin(name = "Lossless")
 public final class Lossless extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean();
-    private static final String DIR = "musicTree";
-
-    private SharedPreferences prefs() {
-        return getContext().getSharedPreferences("export", Context.MODE_PRIVATE);
-    }
+    private final ExecutorService probes = Executors.newFixedThreadPool(2);
 
     @PluginMethod
     public void convert(PluginCall call) {
@@ -39,74 +31,79 @@ public final class Lossless extends Plugin {
             call.reject("Экспорт уже идёт");
             return;
         }
-        String saved = prefs().getString(DIR, "");
-        for (UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
-            if (p.isWritePermission() && saved.equals(p.getUri().toString())) {
-                run(call, p.getUri());
-                return;
-            }
-        }
-        try {
-            Intent intent =
-                    new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                            .addFlags(
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            if (android.os.Build.VERSION.SDK_INT >= 26)
-                intent.putExtra(
-                        DocumentsContract.EXTRA_INITIAL_URI,
-                        DocumentsContract.buildDocumentUri(
-                                "com.android.externalstorage.documents", "primary:Music/Volna"));
-            startActivityForResult(call, intent, "directory");
-        } catch (Exception e) {
-            busy.set(false);
-            call.reject("Не удалось открыть выбор папки");
-        }
+        run(call);
     }
 
-    @ActivityCallback
-    private void directory(PluginCall call, ActivityResult result) {
-        if (call == null) {
-            busy.set(false);
-            return;
-        }
-        try {
-            if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null)
-                throw new IOException("Экспорт отменён");
-            Uri tree = result.getData().getData();
-            String id = DocumentsContract.getTreeDocumentId(tree);
-            if (!"com.android.externalstorage.documents".equals(tree.getAuthority())
-                    || !id.matches("[^:]+:Music/Volna/?"))
-                throw new IOException(
-                        "Выберите именно папку Music/Volna. Создайте её, если она отсутствует.");
-            getContext()
-                    .getContentResolver()
-                    .takePersistableUriPermission(
-                            tree,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            prefs().edit().putString(DIR, tree.toString()).apply();
-            run(call, tree);
-        } catch (Exception e) {
-            busy.set(false);
-            call.reject(e.getMessage(), e);
-        }
+    // Only the audio stream is inspected. A container bitrate can include video and is not an audio
+    // measurement.
+    @PluginMethod
+    public void inspect(PluginCall call) {
+        probes.execute(
+                () -> {
+                    try {
+                        URL url = new URL(call.getString("url", ""));
+                        String demux = call.getString("demux", "");
+                        call.resolve(probeStream(url, demux));
+                    } catch (Exception | LinkageError e) {
+                        call.reject("Профиль потока не определён");
+                    }
+                });
+    }
+
+    static JSObject probeStream(URL url, String demux) throws Exception {
+        if (!url.getProtocol().matches("https?")
+                || !url.getPath().contains("/stream/")
+                || !demux.matches("mov|matroska|truehd|mlp|dts|eac3")) throw new IOException();
+        FFprobeSession session =
+                FFprobeKit.executeWithArguments(
+                        new String[] {
+                            "-v",
+                            "error",
+                            "-rw_timeout",
+                            "4000000",
+                            "-probesize",
+                            "524288",
+                            "-analyzeduration",
+                            "1000000",
+                            "-protocol_whitelist",
+                            "http,https,tcp,tls",
+                            "-f",
+                            demux,
+                            "-select_streams",
+                            "a:0",
+                            "-show_entries",
+                            "stream=codec_name,profile,sample_rate,channels,bit_rate,bits_per_raw_sample:format=duration",
+                            "-of",
+                            "json",
+                            "-i",
+                            url.toString()
+                        });
+        if (!ReturnCode.isSuccess(session.getReturnCode())) throw new IOException();
+        JSONObject json = new JSONObject(session.getOutput());
+        JSONObject audio = json.getJSONArray("streams").getJSONObject(0);
+        JSObject result = new JSObject();
+        result.put("codec", audio.optString("codec_name"));
+        result.put("profile", audio.optString("profile"));
+        result.put("channels", audio.optInt("channels"));
+        result.put("hz", audio.optInt("sample_rate"));
+        result.put("bits", audio.optInt("bits_per_raw_sample"));
+        result.put("kbps", audio.optLong("bit_rate") / 1000d);
+        if (json.has("format"))
+            result.put("duration", json.getJSONObject("format").optDouble("duration", 0));
+        return result;
     }
 
     private void progress(int value) {
         notifyListeners("progress", new JSObject().put("percent", value));
     }
 
-    private void run(PluginCall call, Uri tree) {
+    private void run(PluginCall call) {
         worker.execute(
                 () -> {
                     File source = null, cover = null, mkv = null;
-                    Uri target = null;
-                    ContentResolver resolver = getContext().getContentResolver();
+
                     try {
-                        source = File.createTempFile("vin-", ".flac", getContext().getCacheDir());
+                        source = File.createTempFile("vin-", ".audio", getContext().getCacheDir());
                         cover = File.createTempFile("vart-", ".jpg", getContext().getCacheDir());
                         mkv = File.createTempFile("vout-", ".mkv", getContext().getCacheDir());
                         fetch(call, source);
@@ -122,37 +119,16 @@ public final class Lossless extends Plugin {
                             bitmap.recycle();
                         }
                         encode(source, cover, mkv, this::progress);
-                        String name =
-                                call.getString("name", "Volna")
-                                        .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ")
-                                        .trim();
-                        name =
-                                name.substring(
-                                        0,
-                                        name.offsetByCodePoints(
-                                                0,
-                                                Math.min(
-                                                        58,
-                                                        name.codePointCount(0, name.length()))));
-                        Uri folder =
-                                DocumentsContract.buildDocumentUriUsingTree(
-                                        tree, DocumentsContract.getTreeDocumentId(tree));
-                        target =
-                                DocumentsContract.createDocument(
-                                        resolver, folder, "video/x-matroska", name + ".mkv");
-                        if (target == null) throw new IOException("Не удалось создать файл");
-                        try (InputStream in = new FileInputStream(mkv);
-                                OutputStream out = resolver.openOutputStream(target, "w")) {
-                            if (out == null) throw new IOException("Нет доступа к Music/Volna");
-                            copy(in, out, mkv.length(), 90, 10);
-                        }
+                        Uri target =
+                                MovieStore.publish(
+                                        getContext(),
+                                        mkv,
+                                        call.getString("name", "Volna"),
+                                        this::progress);
+                        busy.set(false);
                         call.resolve(new JSObject().put("uri", target.toString()));
                     } catch (Exception | LinkageError e) {
-                        if (target != null)
-                            try {
-                                DocumentsContract.deleteDocument(resolver, target);
-                            } catch (Exception ignored) {
-                            }
+                        busy.set(false);
                         call.reject(
                                 e instanceof IOException
                                         ? e.getMessage()
@@ -160,7 +136,6 @@ public final class Lossless extends Plugin {
                     } finally {
                         for (File file : new File[] {source, cover, mkv})
                             if (file != null) file.delete();
-                        busy.set(false);
                     }
                 });
     }
@@ -225,18 +200,23 @@ public final class Lossless extends Plugin {
 
     static void encode(File source, File cover, File mkv, IntConsumer progress) throws Exception {
         try (DataInputStream in = new DataInputStream(new FileInputStream(source))) {
-            if (in.readInt() != 0x664c6143) throw new IOException("Требуется исходный FLAC");
+            int magic = in.readInt();
+            if (magic != 0x664c6143
+                    && magic != 0x52494646
+                    && magic != 0x464f524d
+                    && in.readInt() != 0x66747970)
+                throw new IOException("Нужен FLAC, ALAC или PCM (WAV, AIFF) 5.1");
         }
         MediaInformation info = metadata(source);
         StreamInformation input = audio(info);
         JSONObject fields = input.getAllProperties();
         String layout = input.getChannelLayout();
-        if (!"flac".equals(input.getCodec())
+        if (!input.getCodec().matches("flac|alac|pcm_s(16|24)(le|be)")
                 || fields.optInt("channels") != 6
                 || !("5.1".equals(layout) || "5.1(side)".equals(layout)))
             throw new IOException(
-                    "Нужен FLAC с шестью каналами 5.1. Стерео и 7.1 не преобразуются.");
-        int precision = fields.optInt("bits_per_raw_sample");
+                    "Нужен FLAC, ALAC или PCM 5.1. Стерео, 7.1 и объектный звук не преобразуются.");
+        int precision = fields.optInt("bits_per_raw_sample", fields.optInt("bits_per_sample"));
         if (precision < 16 || precision > 24)
             throw new IOException("Для PCM 24 нужны подтверждённые 16–24 бит на отсчёт");
         double duration = Double.parseDouble(info.getDuration());
@@ -250,8 +230,8 @@ public final class Lossless extends Plugin {
             "-nostdin",
             "-xerror",
             "-y",
-            "-f",
-            "flac",
+            "-protocol_whitelist",
+            "file",
             "-i",
             source.getPath(),
             "-loop",
@@ -296,7 +276,8 @@ public final class Lossless extends Plugin {
                                 35 + (int) Math.min(54, stats.getTime() * 55 / (1000 * duration))));
         FFmpegSession session = future.get();
         if (!ReturnCode.isSuccess(session.getReturnCode()))
-            throw new IOException("FFmpeg не смог создать MKV. Проверьте FLAC и свободное место.");
+            throw new IOException(
+                    "FFmpeg не смог создать MKV. Проверьте исходный файл и свободное место.");
         MediaInformation result = metadata(mkv);
         StreamInformation pcm = audio(result);
         if (!"pcm_s24le".equals(pcm.getCodec())
@@ -310,5 +291,6 @@ public final class Lossless extends Plugin {
     @Override
     protected void handleOnDestroy() {
         worker.shutdown();
+        probes.shutdownNow();
     }
 }

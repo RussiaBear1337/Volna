@@ -1,9 +1,10 @@
+import { readEdition } from './native'
 import { artFor } from './ambient'
 import { attachBack, snapshot } from './gesture'
 import { PlaylistMenu } from './Playlists'
 import { CastSheet, CastContext, useCast } from './Cast'
 import { comparable } from './names'
-import { bySeeds } from './surround'
+import { bySeeds, releaseCaution, caution } from './surround'
 import { hydrate, preference, savePreference } from './storage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -34,7 +35,7 @@ import { CollectionView } from './CollectionView'
 import { usePlayer } from './player'
 import { useAppearance } from './Appearance'
 import { DynamicContext, useColors } from './theme'
-import { Card, Detail, Settings } from './Browse'
+import { Card, Detail, Settings, FakeToggle } from './Browse'
 import { FullPlayer, MiniPlayer } from './Playback'
 import '@fontsource-variable/manrope'
 import './styles.css'
@@ -61,6 +62,7 @@ function Volna() {
   const collection = useCollection()
   const [query, search] = useState('')
   const [submitted, submit] = useState('')
+  const [visibleCount, showMore] = useState(48)
   const [refresh, reload] = useState(0)
   const [page, go] = useState<Page>('home')
   const [menu, popup] = useState<Menu>(null)
@@ -93,6 +95,12 @@ function Volna() {
   const scroll = useRef(0)
   const player = usePlayer(config.demo, collection.localize)
   const library = useLibrary(config, submitted, refresh, surround && !config.demo)
+  useEffect(() => showMore(48), [submitted, refresh, surround, filter, config.hideFakes])
+  const playingId = player.album?.origin?.id
+  const reason = caution(player.info)
+  useEffect(() => {
+    if (playingId && reason) library.flag(playingId, reason)
+  }, [playingId, reason])
   const selected = useDetail(selection, config, index, library)
   const detail = selected.release
   const album =
@@ -111,8 +119,13 @@ function Volna() {
   const { mode, surface, layout } = appearance.values
   const colors = useColors(mode === 'dynamic' ? cover : undefined)
   const items = useMemo(
-    () => select(library.results, filter, config.demo ? query : ''),
-    [library.results, filter, config.demo, query],
+    () =>
+      select(
+        config.hideFakes ? library.results.filter((r) => !releaseCaution(r)) : library.results,
+        filter,
+        config.demo ? query : '',
+      ),
+    [library.results, filter, config.hideFakes, config.demo, query],
   )
   const popular = useMemo(() => {
     const albums = new Map<string, typeof items>()
@@ -152,7 +165,12 @@ function Volna() {
       pick(undefined)
     })
   }
-  const count = Number(filter.lossless) + Number(!!filter.codec)
+  function toggleFakes() {
+    const next = { ...config, hideFakes: !config.hideFakes }
+    configure(next)
+    void savePreference('config', next).catch((e) => collection.tell(e.message))
+  }
+  const count = Number(!!config.hideFakes) + Number(filter.lossless) + Number(!!filter.codec)
   function navigate(next: Page) {
     if (next === 'home') {
       history.current = []
@@ -344,6 +362,7 @@ function Volna() {
               <main className="wrap stage" key={selection ? selection.card.id + '-' + index : page}>
                 {page === 'settings' ? (
                   <Settings
+                    toggleFakes={toggleFakes}
                     config={config}
                     appearance={appearance}
                     save={(values) => {
@@ -469,6 +488,7 @@ function Volna() {
                                 Только Lossless
                                 <span className="switch" />
                               </button>
+                              <FakeToggle checked={config.hideFakes} toggle={toggleFakes} />
                               <p>Формат</p>
                               <div className="choices flex-wrap">
                                 {['', ...(filter.lossless ? lossless : formats)].map((codec) => (
@@ -482,7 +502,12 @@ function Volna() {
                                 ))}
                               </div>
                               <div className="flex items-center justify-between mt-4">
-                                <button onClick={() => change({ ...defaults, sort: filter.sort })}>
+                                <button
+                                  onClick={() => {
+                                    change({ ...defaults, sort: filter.sort })
+                                    if (config.hideFakes) toggleFakes()
+                                  }}
+                                >
                                   Сбросить
                                 </button>
                                 <button className="primary" onClick={() => popup(null)}>
@@ -543,7 +568,7 @@ function Volna() {
                       </div>
                     )}
                     <div className="grid-list" key={submitted + ':' + refresh}>
-                      {items.map((r) => (
+                      {items.slice(0, visibleCount).map((r) => (
                         <Card
                           enqueue={library.enqueue}
                           p={player}
@@ -553,6 +578,11 @@ function Volna() {
                         />
                       ))}
                     </div>
+                    {visibleCount < items.length && (
+                      <button className="pill more-results" onClick={() => showMore((n) => n + 48)}>
+                        Показать ещё · {items.length - visibleCount}
+                      </button>
+                    )}
                     {!items.length && !library.loading && library.failure && (
                       <section className="empty unavailable" role="status">
                         <div className="status-icon">
@@ -592,7 +622,11 @@ function Volna() {
                 )}
               </main>
               <footer>
-                {player.error && <div className="error">{player.error}</div>}
+                {player.error && !full && (
+                  <div className="error" role="alert">
+                    {player.error}
+                  </div>
+                )}
                 <div className="wrap">
                   <MiniPlayer p={player} expand={() => showSheet('open')} />
                   <nav>
@@ -607,6 +641,11 @@ function Volna() {
               </footer>
             </div>
             {full && <FullPlayer p={player} close={closePlayer} closing={sheet === 'closing'} />}
+            {player.error && full && (
+              <div className="toast" role="alert">
+                {player.error}
+              </div>
+            )}
             <CastSheet p={player} />
             <PlaylistMenu />
             {collection.converting !== undefined && (
@@ -627,4 +666,6 @@ function Volna() {
     </CastContext.Provider>
   )
 }
-void hydrate().finally(() => createRoot(document.getElementById('root')!).render(<Volna />))
+void Promise.all([hydrate(), readEdition()]).finally(() =>
+  createRoot(document.getElementById('root')!).render(<Volna />),
+)

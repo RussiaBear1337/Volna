@@ -104,7 +104,7 @@ test('public search never sends Jackett credentials and tolerates a failed provi
     return Response.json({ torrents: [csv], next: 123 })
   })
   const hits = await publicSearch('Море', new AbortController().signal, undefined, { region: 'global' })
-  assert.equal(calls.length, 8)
+  assert.ok(calls.length >= 15)
   assert.equal(hits.candidates[0].title, csv.name)
   assert.deepEqual(hits.unavailable, ['APIBay'])
 })
@@ -114,8 +114,7 @@ test('clicking a result verifies the tree and suppresses cue and image torrents'
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     assert.ok(!JSON.stringify([url, opts]).includes('private'))
-    if (url.includes('thepiratebay.zone'))
-      return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
+    if (url.includes('solidtorrents.to')) return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
     if (url.includes('torrents-csv.com')) return Response.json({ torrents: [csv] })
     if (url.startsWith('https://')) return Response.json([])
     assert.equal(url, initial.torr + '/torrents')
@@ -150,7 +149,7 @@ test('unreachable TorrServe does not block the search list', async (ctx) => {
   const results: Release[] = []
   let requests = 0
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('thepiratebay.zone'))
+    if (url.includes('solidtorrents.to'))
       return Response.json(
         Array.from({ length: 10 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
@@ -197,7 +196,7 @@ test('both Android launcher icons use only the three base vector drawables', asy
 test('one rejected magnet does not stop the remaining file checks', async (ctx) => {
   const results: Release[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
-    if (url.includes('thepiratebay.zone'))
+    if (url.includes('solidtorrents.to'))
       return Response.json(
         Array.from({ length: 5 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )

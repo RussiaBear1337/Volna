@@ -15,7 +15,7 @@ export function TrackMenu({ r, a, t }: Song) {
       className="track-menu"
       disabled={!shelf.ready}
       aria-label={'Меню трека · ' + t.name}
-      title="Добавить в плейлист"
+      title="Меню трека"
       onClick={() => shelf.menu({ r, a, t })}
     >
       <Ellipsis size={20} />
@@ -68,6 +68,20 @@ export function PlaylistMenu() {
       <p>
         {song.a.artist} · {song.a.name}
       </p>
+      <Convert {...song} close={close} />
+      {adding ? (
+        <NameInput
+          done={(name) => {
+            shelf.saveList(name, undefined, song)
+            create(false)
+          }}
+        />
+      ) : (
+        <button className="line-action" onClick={() => create(true)}>
+          <Plus />
+          Создать плейлист
+        </button>
+      )}
       <h3>Добавить в плейлист</h3>
       {shelf.playlists.map((p) => {
         const checked = p.items.some((t) => equalRef(t, ref))
@@ -84,20 +98,6 @@ export function PlaylistMenu() {
           </button>
         )
       })}
-      {adding ? (
-        <NameInput
-          done={(name) => {
-            shelf.saveList(name, undefined, song)
-            create(false)
-          }}
-        />
-      ) : (
-        <button className="line-action" onClick={() => create(true)}>
-          <Plus />
-          Создать плейлист
-        </button>
-      )}
-      <Convert {...song} close={close} />
       <button className="primary" onClick={close}>
         Готово
       </button>
