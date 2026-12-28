@@ -29,7 +29,7 @@ for i in {1..180}; do
   if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; then break; fi
   sleep 2
 done
-[[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
+adb emu avd name | tr -d '\r' | grep -Fx volna
 [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$api" ]]
 
 # Reproduce the historical upgrade on this disposable AVD only, without starting either app.
