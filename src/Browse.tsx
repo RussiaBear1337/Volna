@@ -1,11 +1,11 @@
 import { artFor } from './ambient'
-import { qualityName } from './surround'
+import { compactTags, qualityName, releaseQuality, soundBadge, caution, warnings } from './surround'
 import { TrackMenu } from './Playlists'
 import { Backup, Convert, MagnetAction } from './DeviceActions'
-import { isFull } from './native'
+import { isFull, version } from './native'
 import { AppearanceSettings, Segments, type useAppearance } from './Appearance'
 import { normalizeProxy } from './publicSearch'
-import { codecTag, codecList } from './quality'
+import { codecTag } from './quality'
 import {
   ArrowDown,
   ArrowLeft,
@@ -29,15 +29,31 @@ import { useColors } from './theme'
 import { PlayIcon } from './Playback'
 import type { Player } from './player'
 
+export function FakeToggle({ checked, toggle }: { checked?: boolean; toggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="mode-toggle fake-toggle"
+      role="switch"
+      aria-checked={!!checked}
+      onClick={toggle}
+    >
+      <span className="grow text-left">Скрывать возможные фейки / апмиксы</span>
+      <span className="switch" />
+    </button>
+  )
+}
 function Tags({ r }: { r: Release }) {
+  const badge = soundBadge(releaseQuality(r), r.title + ' ' + (r.albums[0]?.tracks[0]?.file || ''))
   return (
     <div className="tags">
-      {r.tags?.map((tag) => (
+      {badge && <span className={'sound-badge ' + badge.tone}>{badge.label}</span>}
+      {compactTags(r, badge?.label).map((tag) => (
         <span key={tag}>{tag}</span>
       ))}
-      {r.codec && <span>{codecList(r.codec)}</span>}
+
       {resolution(r) && <span>{resolution(r)}</span>}
-      {r.source && <span>{r.source}</span>}
+
       {!!r.kbps && <span className="grid-rate">{rateText(r)}</span>}
       {r.albums.length > 0 && (
         <span>
@@ -201,6 +217,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                       <span className="grow min-w-0">
                         <strong className="block truncate">{t.name}</strong>
                         <small>
+                          {caution(t) ? warnings[caution(t)!] + ' · ' : ''}
                           {[qualityName(t), resolution(t), rateText(t)].filter(Boolean).join(' · ')}
                         </small>
                       </span>
@@ -259,11 +276,13 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
 
 export function Settings({
   config,
+  toggleFakes,
   save,
   appearance,
 }: {
   appearance: ReturnType<typeof useAppearance>
   config: Config
+  toggleFakes: () => void
   save: (c: Config) => void
 }) {
   const [values, set] = useState(config)
@@ -309,6 +328,13 @@ export function Settings({
         <span className="grow text-left">Демо-режим</span>
         <span className="switch" />
       </button>
+      <FakeToggle
+        checked={config.hideFakes}
+        toggle={() => {
+          update({ hideFakes: !config.hideFakes })
+          toggleFakes()
+        }}
+      />
       {values.demo ? (
         <p className="hint">
           Оригинальные обложки и три офлайн-фрагмента. Данные раздач вымышлены. Выключите демо-режим, чтобы
@@ -336,10 +362,10 @@ export function Settings({
             ]}
           />
           <p className="hint">
-            Torrents CSV, SolidTorrents, Knaben, BitSearch, LimeTorrents и зеркала APIBay.{' '}
+            Поиск по Torrents CSV, SolidTorrents, Knaben, 1337x, RuTor и другим каталогам.{' '}
             {values.region === 'ru'
               ? 'Обложки и названия из iTunes и MusicBrainz.'
-              : 'Также включены основной APIBay и Deezer. VPN подключается отдельно.'}
+              : 'Также включены APIBay, The Pirate Bay и Deezer. VPN подключается отдельно.'}
           </p>
           <fieldset>
             <legend>Дополнительный индексатор</legend>
@@ -427,7 +453,9 @@ export function Settings({
         Сохранить
       </button>
       <Backup />
-      <p className="version">Volna {isFull ? 'Full' : 'Lite'} 1.4.0</p>
+      <p className="version">
+        Сборка: Volna {isFull ? 'Full (FFmpeg активен)' : 'Lite'} · {version}
+      </p>
     </form>
   )
 }

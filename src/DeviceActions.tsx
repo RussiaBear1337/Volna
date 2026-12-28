@@ -1,3 +1,6 @@
+import { Filesystem } from '@capacitor/filesystem'
+import { service } from './bridge'
+import { codecTag } from './quality'
 import { createPortal } from 'react-dom'
 import { useRef, useState, type ReactNode } from 'react'
 import { ArrowDownToLine, FileUp, FileVideo, Magnet, X } from 'lucide-react'
@@ -166,36 +169,37 @@ export function MagnetAction({ r }: { r: Release }) {
 
 export function Convert({ r, a, t, close }: { r: Release; a: Album; t?: Track; close?: () => void }) {
   const shelf = useShelf()
-  if (!isFull || r.demo) return null
+  if (!isFull) return null
   const tracks = t ? [t] : a.tracks
-  if (!tracks.some((item) => item.codec === 'FLAC')) return null
+
   async function start() {
     if (
       tracks.some(
         (track) =>
-          track.codec !== 'FLAC' ||
+          r.demo ||
+          (!['FLAC', 'ALAC', 'WAV', 'AIFF', 'M4A'].includes(codecTag(track.codec)) &&
+            !/\.(?:flac|wav|aiff?|m4a|alac)$/i.test(track.file)) ||
           (track.channels && track.channels !== 6) ||
-          (track.bits && track.bits > 24),
+          (!track.reported && track.bits && track.bits > 24),
       )
     ) {
       shelf.tell(
-        'Требуются шестиканальные файлы FLAC до 24 бит. Для смешанного альбома выберите отдельный трек.',
+        'Для экспорта нужен FLAC, ALAC или PCM 5.1 до 24 бит. Стерео и Atmos не преобразуются. Для смешанного альбома выберите отдельный трек.',
       )
       return
     }
-    if (
-      !confirm(
-        'Выберите Music/Volna при первом экспорте. Если папки нет, создайте её. Оставьте приложение открытым и освободите место для временных файлов.',
-      )
-    )
-      return
     close?.()
     shelf.percent(0)
     let current = 0
     let listener
     try {
+      if (
+        (await service.storage()).legacy &&
+        (await Filesystem.requestPermissions()).publicStorage !== 'granted'
+      )
+        throw Error('Разрешите запись в Movies/Volna')
       listener = await converter.addListener('progress', (e) =>
-        shelf.percent(Math.floor((current * 100 + e.percent) / tracks.length)),
+        shelf.percent(Math.min(100, Math.floor((current * 100 + e.percent) / tracks.length))),
       )
       const cover = await jpeg(artFor(a))
       for (const song of tracks) {
@@ -209,7 +213,7 @@ export function Convert({ r, a, t, close }: { r: Release; a: Album; t?: Track; c
         })
         current++
       }
-      shelf.tell('Готово · Music/Volna · ' + current + ' MKV')
+      shelf.tell('Готово · Movies/Volna · ' + current + ' MKV')
     } catch (e) {
       shelf.tell((e as Error).message + (current ? ' · Готово ' + current + ' из ' + tracks.length : ''))
     } finally {
@@ -224,7 +228,7 @@ export function Convert({ r, a, t, close }: { r: Release; a: Album; t?: Track; c
       onClick={() => void start()}
     >
       <FileVideo size={18} />
-      Конвертировать в Lossless MKV (PCM 5.1)
+      Конвертировать в видео (.mkv 5.1)
     </button>
   )
 }

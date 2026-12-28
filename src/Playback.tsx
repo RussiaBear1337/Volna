@@ -4,7 +4,7 @@ import { CastButton } from './Cast'
 import { TrackMenu } from './Playlists'
 import { Lyrics } from './Lyrics'
 import { Captions } from 'lucide-react'
-import { qualityName } from './surround'
+import { qualityName, soundBadge } from './surround'
 import {
   ChevronDown,
   ChevronUp,
@@ -123,6 +123,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
   const colors = useColors(p.track?.art || (p.album && artFor(p.album)))
   if (!p.album || !p.track) return null
   const r = p.album.origin ? itemFromAlbum(p.album) : undefined
+  const badge = soundBadge(p.info, p.track.file + ' ' + (p.album.origin?.title || ''))
   const current = p.track.ref
     ? findSong(shelf.records, p.track.ref)
     : r
@@ -198,6 +199,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
         <div className="text-center">
           <h2 className="truncate">{p.track.name}</h2>
           <p className="truncate">{p.track.artist || p.album.artist}</p>
+          {badge && <span className={'sound-badge ' + badge.tone}>{badge.label}</span>}
           <div className="specs">
             {[qualityName(p.info), rateText(p.info), freq(p.info.hz)].filter(Boolean).join(' • ')}
           </div>

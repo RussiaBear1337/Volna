@@ -10,10 +10,13 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.antonkarpenko.ffmpegkit.*;
 
+import fi.iki.elonen.NanoHTTPD;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.*;
+import java.net.URL;
 import java.nio.file.Files;
 
 @RunWith(AndroidJUnit4.class)
@@ -43,6 +46,34 @@ public class ExportTest {
             }
             Lossless.encode(flac, art, mkv, percent -> assertTrue(percent <= 100));
             assertEquals("96000", Lossless.audio(Lossless.metadata(mkv)).getSampleRate());
+            // The same HTTP probe used with TorrServe must select the audio track, not video.
+            byte[] video = Files.readAllBytes(mkv.toPath());
+            NanoHTTPD stream =
+                    new NanoHTTPD("127.0.0.1", 0) {
+                        @Override
+                        public Response serve(IHTTPSession request) {
+                            return newFixedLengthResponse(
+                                    Response.Status.OK,
+                                    "video/x-matroska",
+                                    new ByteArrayInputStream(video),
+                                    video.length);
+                        }
+                    };
+            stream.start();
+            try {
+                org.json.JSONObject fields =
+                        Lossless.probeStream(
+                                new URL(
+                                        "http://127.0.0.1:"
+                                                + stream.getListeningPort()
+                                                + "/stream/test.mkv?index=1&play"),
+                                "matroska");
+                assertEquals(6, fields.getInt("channels"));
+                assertEquals(96000, fields.getInt("hz"));
+                assertEquals("pcm_s24le", fields.getString("codec"));
+            } finally {
+                stream.stop();
+            }
             FFmpegSession decoded =
                     FFmpegKit.executeWithArguments(
                             new String[] {
@@ -68,6 +99,27 @@ public class ExportTest {
                         expected[k + byteNo] = (byte) (value >> (8 * byteNo));
                 }
             assertArrayEquals(expected, Files.readAllBytes(raw.toPath()));
+            android.net.Uri uri =
+                    MovieStore.publish(c, mkv, "Volna test", p -> assertTrue(p <= 100));
+            try {
+                assertTrue(uri.getPath().contains("/video/media/"));
+                try (android.database.Cursor row =
+                        c.getContentResolver()
+                                .query(
+                                        uri,
+                                        new String[] {"relative_path", "_size", "is_pending"},
+                                        null,
+                                        null,
+                                        null)) {
+                    assertNotNull(row);
+                    assertTrue(row.moveToFirst());
+                    assertEquals("Movies/Volna/", row.getString(0));
+                    assertEquals(mkv.length(), row.getLong(1));
+                    assertEquals(0, row.getInt(2));
+                }
+            } finally {
+                c.getContentResolver().delete(uri, null, null);
+            }
         } finally {
             for (File f : new File[] {flac, art, mkv, raw}) f.delete();
         }

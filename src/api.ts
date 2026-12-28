@@ -1,4 +1,6 @@
-import { swarm } from './surround'
+import { converter, isFull } from './native'
+import { codecTag } from './quality'
+import { swarm, ec3Box, profileFor } from './surround'
 import { native, request } from './http'
 import { publicSearch, canonicalHash, searchTimeout, type Region } from './publicSearch'
 export { native } from './http'
@@ -15,6 +17,7 @@ import {
 } from './catalog'
 
 export interface Config {
+  hideFakes?: boolean
   region: Region
   proxy: string
   demo: boolean
@@ -24,6 +27,7 @@ export interface Config {
   key: string
 }
 export const initial: Config = {
+  hideFakes: false,
   region: 'ru',
   proxy: '',
   demo: false,
@@ -34,6 +38,7 @@ export const initial: Config = {
 }
 export function restoreConfig(config: Config): Config {
   const values = { ...initial, ...config }
+  values.hideFakes = values.hideFakes === true
   if (values.region !== 'global') values.region = 'ru'
   if (typeof values.proxy !== 'string') values.proxy = ''
   if (!values.torr?.trim()) values.torr = initial.torr
@@ -229,6 +234,43 @@ async function readRange(url: string, offset: number, signal: AbortSignal) {
   }
 }
 export async function probe(t: Track, signal: AbortSignal): Promise<Partial<Quality>> {
+  const demux = (
+    {
+      mka: 'matroska',
+      mkv: 'matroska',
+      m4a: 'mov',
+      mp4: 'mov',
+      thd: 'truehd',
+      truehd: 'truehd',
+      mlp: 'mlp',
+      dts: 'dts',
+      dtshd: 'dts',
+      ec3: 'eac3',
+      eac3: 'eac3',
+    } as Record<string, string>
+  )[t.file.split('.').at(-1)!.toLowerCase()]
+  signal.throwIfAborted()
+  let nativeInfo: Partial<Quality> | undefined
+  if (isFull && demux) {
+    try {
+      const data = await converter.inspect({ url: t.url, demux })
+      const { codec, channels, kbps, duration, bits, hz } = data
+      if (codec) {
+        nativeInfo = {
+          codec: codecTag(codec, t.codec),
+          profile: profileFor(codec, data.profile),
+          ...(channels && { channels }),
+          ...(bits && { bits }),
+          ...(hz && { hz }),
+          ...(duration && { duration }),
+          ...(kbps > 0 && { kbps, reported: false }),
+        }
+        if (demux !== 'mov' || nativeInfo.profile !== 'eac3') return nativeInfo
+      }
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
   const { parseFromTokenizer } = await import('music-metadata')
   const { AbstractRandomAccessTokenizer, EndOfStreamError } = await import('strtok3/core')
   signal.throwIfAborted()
@@ -265,13 +307,26 @@ export async function probe(t: Track, signal: AbortSignal): Promise<Partial<Qual
     }
   }
   const tokenizer = new Ranges()
+  function findBox() {
+    if (demux === 'mov')
+      for (const bytes of tokenizer.cache.values()) {
+        const box = ec3Box(bytes)
+        if (box) return box
+      }
+  }
   const { format: f } = await parseFromTokenizer(tokenizer, {
     skipCovers: true,
     skipPostHeaders: true,
-  }).finally(() => tokenizer.close())
+  })
+    .catch((error) => {
+      if (!nativeInfo && !findBox()) throw error
+      return { format: {} as import('music-metadata').IFormat }
+    })
+    .finally(() => tokenizer.close())
   const duration = f.duration && isFinite(f.duration) ? f.duration : undefined
-  const kbps =
-    f.bitrate && isFinite(f.bitrate)
+  const kbps = /\.(?:mkv|mp4)$/i.test(t.file)
+    ? undefined
+    : f.bitrate && isFinite(f.bitrate)
       ? f.bitrate / 1000
       : duration
         ? (t.bytes * 8) / duration / 1000
@@ -282,7 +337,8 @@ export async function probe(t: Track, signal: AbortSignal): Promise<Partial<Qual
     ...(f.numberOfChannels && { channels: f.numberOfChannels }),
     ...(f.bitsPerSample && { bits: f.bitsPerSample }),
     ...(f.sampleRate && { hz: f.sampleRate }),
-    ...(/^(M4A|ALAC)$/.test(t.codec) &&
-      f.codec && { codec: /alac|lossless/i.test(f.codec) ? 'ALAC' : /aac/i.test(f.codec) ? 'AAC' : t.codec }),
+    ...(demux && f.codec && { codec: codecTag(f.codec, t.codec), profile: profileFor(f.codec, f.codec) }),
+    ...nativeInfo,
+    ...findBox(),
   }
 }

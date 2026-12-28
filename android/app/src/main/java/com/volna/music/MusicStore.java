@@ -36,7 +36,7 @@ final class MusicStore {
         if (!source.isFile() || source.length() != expected || expected <= 0)
             throw new IOException("Размер трека не совпал. Повторите загрузку.");
         String ext = file.substring(file.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        if (!ext.matches("flac|mp3|alac|m4a|aac|wav|dff|dsf|wv|ape|ogg|opus|aiff|aif|dts|dtshd|ac3|eac3|mlp|thd|truehd"))
+        if (!ext.matches("mka|mkv|mp4|ec3|flac|mp3|alac|m4a|aac|wav|dff|dsf|wv|ape|ogg|opus|aiff|aif|dts|dtshd|ac3|eac3|mlp|thd|truehd"))
             throw new IOException("Неизвестный формат трека");
         String base = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+"," ").trim();
         if (base.isEmpty()) base = "Volna";

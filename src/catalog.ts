@@ -1,6 +1,8 @@
-import { audioTags, bySeeds } from './surround'
+import { audioTags, bySeeds, mixFlag, type Caution, type Profile } from './surround'
 import { releaseName, trackName } from './names'
 export type Quality = {
+  profile?: Profile
+  caution?: Caution
   channels?: number
   tags?: string[]
   codec: string
@@ -56,14 +58,39 @@ export function attachOrigin(r: Release) {
 export type TorrentFile = { id: number; path: string; length: number }
 export type Torrent = { hash: string; torrent_size?: number; file_stats?: TorrentFile[] }
 export type Candidate = Omit<Release, 'albums' | 'id'> & { link: string }
-export const formats = ['FLAC', 'ALAC', 'WAV', 'MP3', 'DSD', 'WV', 'APE', 'AAC', 'M4A', 'OGG', 'OPUS', 'AIFF']
-export const lossless = ['FLAC', 'ALAC', 'WAV', 'DSD', 'APE', 'AIFF']
+export const formats = [
+  'FLAC',
+  'ALAC',
+  'WAV',
+  'MP3',
+  'DSD',
+  'WV',
+  'APE',
+  'AAC',
+  'M4A',
+  'OGG',
+  'OPUS',
+  'AIFF',
+  'TrueHD',
+  'EAC3',
+  'DTS',
+  'DTS-HD',
+  'MLP',
+  'MKA',
+  'MKV',
+  'MP4',
+]
+export const lossless = ['FLAC', 'ALAC', 'WAV', 'DSD', 'APE', 'AIFF', 'TrueHD', 'MLP']
 export const sorts = ['По сидам', 'По качеству', 'По размеру'] as const
 export type Sort = (typeof sorts)[number]
 export type Filter = { sort: Sort; codec: string; lossless: boolean }
 export const defaults: Filter = { sort: sorts[0], codec: '', lossless: false }
 
 const byExt: Record<string, string> = {
+  mka: 'MKA',
+  mkv: 'MKV',
+  mp4: 'MP4',
+  ec3: 'EAC3',
   dts: 'DTS',
   dtshd: 'DTS-HD',
   ac3: 'AC3',
@@ -119,10 +146,18 @@ export function describe(raw: string) {
   return {
     title: raw,
     tags: audioTags(raw),
+    caution: mixFlag(raw),
     ...releaseName(title),
     source,
-    codec:
-      title.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv|dts|mlp|truehd|ac3|eac3)\b/i)?.[1].toUpperCase() ?? '',
+    codec: /\btrue[ .-]?hd\b/i.test(title)
+      ? 'TrueHD'
+      : /\bdts[ .-]?hd\b/i.test(title)
+        ? 'DTS-HD'
+        : /\be[ .-]?ac-?3\b/i.test(title)
+          ? 'EAC3'
+          : (title
+              .match(/\b(flac|alac|mp3|wav|aiff|dsd|aac|ape|wv|dts|mlp|ac3|m4a|mka|mkv|mp4)\b/i)?.[1]
+              .toUpperCase() ?? ''),
     ...quality(raw),
   }
 }
@@ -136,6 +171,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     const path = f.path.replaceAll('\\', '/')
     if (/\.(cue|iso|nrg|img|cue\.txt)$/i.test(path)) return null
     const ext = path.split('.').at(-1)?.toLowerCase() || ''
+    if ((ext === 'mkv' || ext === 'mp4') && !audioTags(hit.title + ' ' + path).length) continue
     const codec = byExt[ext]
     if (typeof codec !== 'string') continue
     const folder = path.slice(0, path.lastIndexOf('/') + 1).replace(/\/$/, '')
@@ -157,6 +193,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     tracks.push({
       file,
       name: trackName(stem, hit.artist),
+      caution: hit.caution || mixFlag(path),
       tags: audioTags(hit.title + ' ' + path),
       bytes: f.length,
       codec: codec === 'M4A' && hit.codec === 'ALAC' ? 'ALAC' : codec,

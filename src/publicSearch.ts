@@ -9,9 +9,9 @@ type Feed = { source: string; rows: Row[]; privateResult?: (row: Row) => Candida
 type Source = { name: string; read: () => Promise<Row[]>; privateResult?: Feed['privateResult'] }
 type Options = { region: Region; proxy?: string; extra?: Source; surround?: boolean }
 const audio =
-  /(?:^|[^a-z0-9])(?:flac|mp3|alac|atmos|5[.,]1|7[.,]1|truehd|dts|sacd|mlp|surround|wav|wavpack|aiff|m4a|ape|ds[fd]|dsd\d*|ogg|opus|music|lossless|discography|cd[ .-]?rip|vinyl[ .-]?rip|\d{2,3}\s*k(?:bps|bit\/s)|дискография|потреково)(?![a-z0-9])/i
+  /(?:^|[^a-z0-9])(?:flac|mp3|alac|atmos|5[.,]1|7[.,]1|truehd|dts|sacd|mlp|surround|blu[ .-]?ray audio|pure audio|e[ .-]?ac-?3|joc|quad|wav|wavpack|aiff|m4a|ape|ds[fd]|dsd\d*|ogg|opus|music|lossless|discography|cd[ .-]?rip|vinyl[ .-]?rip|\d{2,3}\s*k(?:bps|bit\/s)|дискография|потреково)(?![a-z0-9])/i
 const unrelated =
-  /(?:^|[^a-z0-9])(?:\d{3,4}p|[xh][ .]?26[45]|hevc|mkv|mp4|avi|audiobooks?|аудиокниг[аи]?|apk|exe|web[ .-]?dlrip)(?![a-z0-9])/i
+  /(?:^|[^a-z0-9])(?:\d{3,4}p|[xh][ .]?26[45]|hevc|avi|audiobooks?|аудиокниг[аи]?|apk|exe|web[ .-]?dlrip)(?![a-z0-9])/i
 
 function count(value: unknown) {
   const n = Number(value)
@@ -25,12 +25,31 @@ export function publicUrls(query: string, region: Region = 'ru') {
   const urls: Record<string, string> = {
     'Torrents CSV':
       'https://torrents-csv.com/service/search?' + new URLSearchParams({ q: term || 'MP3', size: '50' }),
-    'APIBay · Zone': 'https://thepiratebay.zone/apibay' + bay,
-    'APIBay · Party': 'https://piratebay.party/apibay' + bay,
+    'SolidTorrents · EU': 'https://solidtorrents.eu/api/v1/search?' + q + '&sort=seeders&category=Audio',
     SolidTorrents: 'https://solidtorrents.to/api/v1/search?' + q + '&sort=seeders&category=Audio',
     BitSearch: 'https://bitsearch.eu/search?' + q + '&sortBy=seeders&page=1',
   }
   if (region === 'global') urls.APIBay = 'https://apibay.org' + bay
+  return urls
+}
+export function listingUrls(term: string, region: Region) {
+  const path = encodeURIComponent(term)
+  const slug = encodeURIComponent(term.replace(/\s+/g, '-'))
+  const urls: Record<string, string> = {
+    '1337x · Music': 'https://1337x.to/category-search/' + path + '/Music/1/',
+    '1337x · Music (ST)': 'https://1337x.st/category-search/' + path + '/Music/1/',
+    '1337x · Other': 'https://1337x.to/category-search/' + path + '/Other/1/',
+    TorrentGalaxy: 'https://torrentgalaxy.to/torrents.php?search=' + path + '&sort=seeders&order=desc',
+    GloDLS: 'https://glodls.to/search_results.php?search=' + path + '&sort=seeders&order=desc',
+    LimeTorrents: 'https://www.limetorrents.fun/search/music/' + path + '/seeders/1/',
+    Torlock: 'https://www.torlock.com/music/torrents/' + slug + '.html',
+    RuTor: 'https://rutor.info/search/0/2/000/0/' + path,
+    'RuTor · зеркало': 'https://rutor.is/search/0/2/000/0/' + path,
+    'Knaben · Web': 'https://knaben.org/search/' + path + '/0/1/seeders',
+    'The Pirate Bay · зеркало': 'https://thepiratebay10.info/search/' + path + '/0/7/101,104',
+  }
+  if (region === 'global')
+    urls['The Pirate Bay'] = 'https://thepiratebay.org/search.php?q=' + path + '&cat=101,104'
   return urls
 }
 export function normalizeProxy(value: string, region: Region) {
@@ -96,11 +115,13 @@ export function infoHash(row: Row) {
 
 function toCandidate(row: Row, source: string, title: string, hash?: string): Candidate | undefined {
   if (!hash || unrelated.test(title)) return
+  if (/\b(?:mkv|mp4)\b/i.test(title) && !audioTags(title).length) return
   const category = String(row.category ?? row.categoryId ?? '')
   const bay = source.startsWith('APIBay')
   if (bay && category && !['101', '104'].includes(category)) return
   const music = /(?:audio|music|lossless|^10[14]$|\b100[012]000\b)/i.test(category)
-  if (!bay && !source.startsWith('Knaben') && source !== 'Прокси' && !music && !audio.test(title)) return
+  const knabenAudio = source.startsWith('Knaben') && source !== 'Knaben · Web'
+  if (!bay && !knabenAudio && source !== 'Прокси' && !music && !audio.test(title)) return
   const detail = row.swarm as Row | undefined
   const dateValue = row.added ?? row.created_unix ?? row.created ?? row.date ?? row.imported ?? row.createdAt
   const seconds = count(dateValue)
@@ -118,37 +139,50 @@ function toCandidate(row: Row, source: string, title: string, hash?: string): Ca
   }
 }
 
+// Parse each response once, including when a slower mirror invalidates an earlier hash.
+function mergeFeed(
+  best: Map<string, Candidate>,
+  blocked: Set<string>,
+  { source, rows, privateResult }: Feed,
+) {
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const hash = infoHash(row)
+    const title = String(row.Title ?? row.name ?? row.title ?? '').trim()
+    if (
+      !title ||
+      title.length > 1024 ||
+      /[\ud800-\udfff]/u.test(title) ||
+      /no results (returned|found)/i.test(title)
+    )
+      continue
+    if (!safeTitle(title)) {
+      if (hash) {
+        blocked.add(hash)
+        best.delete(hash)
+      }
+      continue
+    }
+    if (hash && blocked.has(hash)) continue
+    const hit = privateResult ? privateResult(row) : toCandidate(row, source, title, hash)
+    if (!hit) continue
+    const key = hash || hit.link
+    const previous = best.get(key)
+    const winner = previous && previous.seeds >= hit.seeds ? previous : hit
+    best.set(key, {
+      ...winner,
+      hash,
+      size: winner.size || previous?.size || hit.size || 0,
+      caution: previous?.caution || hit.caution,
+      tags: [...new Set([...(previous?.tags || []), ...(hit.tags || [])])],
+    })
+  }
+}
+
 export function combinePublic(feeds: Feed[]) {
   const best = new Map<string, Candidate>()
   const blocked = new Set<string>()
-  for (const { source, rows, privateResult } of feeds)
-    for (const row of rows) {
-      if (!row || typeof row !== 'object') continue
-      const hash = infoHash(row)
-      const title = String(row.Title ?? row.name ?? row.title ?? '').trim()
-      if (
-        !title ||
-        title.length > 1024 ||
-        /[\ud800-\udfff]/u.test(title) ||
-        /no results (returned|found)/i.test(title)
-      )
-        continue
-      if (!safeTitle(title)) {
-        if (hash) {
-          blocked.add(hash)
-          best.delete(hash)
-        }
-        continue
-      }
-      if (hash && blocked.has(hash)) continue
-      const hit = privateResult ? privateResult(row) : toCandidate(row, source, title, hash)
-      if (!hit) continue
-      const key = hash || hit.link
-      const previous = best.get(key)
-      if (!previous || previous.seeds < hit.seeds)
-        best.set(key, { ...hit, hash, size: hit.size || previous?.size || 0 })
-      else if (!previous.size && hit.size) previous.size = hit.size
-    }
+  for (const feed of feeds) mergeFeed(best, blocked, feed)
   return [...best.values()].sort(bySeeds)
 }
 
@@ -162,23 +196,17 @@ export async function publicSearch(
   signal.throwIfAborted()
   const term = query.trim() || 'FLAC'
   const urls = publicUrls(query, options.region)
-  urls.LimeTorrents = 'https://www.limetorrents.fun/search/music/' + encodeURIComponent(term) + '/seeders/1/'
+  const listings = listingUrls(term, options.region)
+  Object.assign(urls, listings)
   if (options.proxy) {
     const url = new URL(normalizeProxy(options.proxy, options.region))
     url.searchParams.set('q', term)
     urls['Прокси'] = url.href
   }
   if (options.surround) {
-    const hosts = [
-      'Torrents CSV',
-      'APIBay · Zone',
-      'APIBay · Party',
-      'SolidTorrents',
-      'Torrents CSV',
-      'SolidTorrents',
-    ]
+    const hosts = ['Torrents CSV', 'SolidTorrents', ...(options.region === 'global' ? ['APIBay'] : [])]
     for (const [i, tag] of queries.entries()) {
-      const name = hosts[i]
+      const name = hosts[i % hosts.length]
       const url = new URL(urls[name])
       url.searchParams.set('q', [query.trim(), tag].filter(Boolean).join(' '))
       urls[name + ' · ' + tag] = url.href
@@ -188,13 +216,13 @@ export async function publicSearch(
     name,
     async read() {
       // Some SolidTorrents deployments redirect to the BitSearch HTML frontend.
-      const text = ['BitSearch', 'LimeTorrents'].includes(name) || name.startsWith('SolidTorrents')
+      const text = name in listings || name === 'BitSearch' || name.startsWith('SolidTorrents')
       const deadline = Date.now() + searchTimeout
       const result = await request<unknown>(url, signal, {}, undefined, false, searchTimeout, text)
       if (typeof result === 'string') {
         if (text && result.trimStart().startsWith('<')) {
-          const rows = parseListings(result)
-          if (name === 'LimeTorrents') {
+          const rows = parseListings(result, name)
+          if (name in listings) {
             // Some tables only expose a hash on the detail page. Stay on this host and within
             // the original source deadline. Never request the .torrent or any media here.
             const missing = rows
@@ -224,7 +252,7 @@ export async function publicSearch(
       return unpack(result)
     },
   }))
-  for (const tag of options.surround ? ['', '5.1', 'Atmos'] : [''])
+  for (const tag of options.surround ? ['', ...queries] : [''])
     sources.push({
       name: 'Knaben' + (tag ? ' · ' + tag : ''),
       async read() {
@@ -250,19 +278,19 @@ export async function publicSearch(
       },
     })
   if (options.extra) sources.push(options.extra)
-  const feeds: Feed[] = []
-  const combined = () =>
-    combinePublic(feeds).filter((h) => !options.surround || audioTags(h.title).length > 0)
+  const best = new Map<string, Candidate>()
+  const blocked = new Set<string>()
+  const combined = () => [...best.values()].filter((h) => !options.surround || h.tags?.length).sort(bySeeds)
   const results = await Promise.allSettled(
     sources.map(async ({ name, read, privateResult }) => {
       const rows = await read()
       signal.throwIfAborted()
-      feeds.push({ source: name, rows, privateResult })
+      mergeFeed(best, blocked, { source: name, rows, privateResult })
       if (rows.length) publish?.(combined())
     }),
   )
   signal.throwIfAborted()
   const unavailable = sources.filter((_, i) => results[i].status === 'rejected').map((s) => s.name)
-  if (!feeds.length) throw Error('Нет доступных каталогов')
+  if (unavailable.length === sources.length) throw Error('Нет доступных каталогов')
   return { candidates: combined(), unavailable }
 }

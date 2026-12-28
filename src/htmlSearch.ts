@@ -14,16 +14,29 @@ function count(raw: string) {
   )
 }
 export function bytes(raw: string) {
-  const match = raw.match(/([\d.,]+)\s*([KMGT])i?B\b/i)
+  const match = raw
+    .replace(/([КМГТ])и?Б/gi, (_, prefix: string) => 'KMGT'['КМГТ'.indexOf(prefix.toUpperCase())] + 'B')
+    .match(/([\d.,]+)\s*([KMGT])i?B\b/i)
   if (!match) return Number(raw) || 0
   return Math.round(Number(match[1].replace(',', '.')) * 1024 ** ('KMGT'.indexOf(match[2].toUpperCase()) + 1))
 }
 
-// htmlparser2 constructs an inert tree. No remote images, scripts or detail pages are loaded.
-export function parseListings(html: string) {
+// Only detail pages on the original host are eligible for a follow-up request.
+function detailsPath(raw?: string) {
+  if (!raw || raw.length > 1000 || /[\\#\s]|(?:^|\/)\.\.?(?:\/|$)/.test(raw)) return
+  const path = raw.startsWith('/') ? raw : '/' + raw
+  if (
+    /^\/(?:[^/?#]+-torrent-\d+\.html|torrent\/\d+(?:\/[^?#]*)?|(?:torrent-)?details\.php\?id=\d+|torrent-\d+-[^/?#]+\.html)$/i.test(
+      path,
+    )
+  )
+    return path
+}
+export function parseListings(html: string, source = '') {
   if (typeof html !== 'string' || html.length > 3000000) throw Error('Некорректная страница')
   const rows = findAll(
-    (e) => e.name === 'tr' || has(e, 'torrent-result-card') || has(e, 'search-result'),
+    (e) =>
+      e.name === 'tr' || has(e, 'tgxtablerow') || has(e, 'torrent-result-card') || has(e, 'search-result'),
     parseDocument(html).children,
   )
   if (!rows.length && !/no (?:results|torrents)|nothing found/i.test(html))
@@ -38,18 +51,55 @@ export function parseListings(html: string) {
       .map((e) => e.attribs.href.match(/\/([a-f\d]{40})(?:\.torrent|[/?#]|$)/i)?.[1])
       .find(Boolean)
     const details = links.find(
-      (e) => /\/torrent\/|-torrent-\d+\.html/.test(e.attribs.href) && content(e) !== '',
+      (e) =>
+        /\/torrent\/|(?:^|\/)torrent-|(?:^|\/)details\.php\?|(?:^|\/)viewtopic\.php\?|-torrent-\d+\.html/.test(
+          e.attribs.href,
+        ) && content(e) !== '',
     )
-    const path = details?.attribs.href
-    if (!magnet && !hash && (!path || !/^\/[^/?#]+-torrent-\d+\.html$/i.test(path))) continue
-    const title = content(field('title')) || content(details)
+    const path = detailsPath(details?.attribs.href)
+    if (!magnet && !hash && !path) continue
+    const title =
+      content(field('title', 'detLink')) ||
+      content(details) ||
+      (magnet && new URLSearchParams(magnet.slice(8)).get('dn')) ||
+      ''
+    if (!title) continue
     const stats = field('stats')
     const cells = findAll((e) => e.name === 'td', row.children)
     const entries = stats ? stats.children.filter((e): e is Element => e.type === 'tag').map(content) : []
-    const seeds = content(field('tdseed', 'seeders', 'seeds')) || icon('fa-arrow-up') || entries[2] || ''
+    const paint = (color: string) =>
+      content(findOne((e) => e.attribs.color?.toLowerCase() === color, row.children))
+    const seeds =
+      content(field('tdseed', 'seeders', 'seeds', 'seed', 't_seed', 'green', 'sl', 'tul')) ||
+      icon('fa-arrow-up') ||
+      paint('green') ||
+      entries[2] ||
+      ''
     const peers =
-      content(field('tdleech', 'leechers', 'leeches')) || icon('fa-arrow-down') || entries[3] || ''
-    const size = content(cells[2]) || icon('fa-download') || entries[1] || content(row)
+      content(
+        field(
+          'tdleech',
+          'leechers',
+          'leeches',
+          'leecher',
+          'leecherCount',
+          'leech',
+          't_leech',
+          'red',
+          'dl',
+          'tdl',
+        ),
+      ) ||
+      icon('fa-arrow-down') ||
+      paint('red') ||
+      entries[3] ||
+      ''
+    const size =
+      content(field('size', 'ts', 't_size')) ||
+      cells.map(content).find((c) => /^[\d.,]+\s*(?:[KMGT]i?B|[КМГТ]и?Б)/i.test(c)) ||
+      icon('fa-download') ||
+      entries[1] ||
+      content(row)
     results.push({
       title,
       magnet,
@@ -58,7 +108,11 @@ export function parseListings(html: string) {
       seeders: count(seeds),
       leechers: count(peers),
       size: bytes(size),
-      category: cells.length ? 'music' : undefined,
+      category:
+        /^(?:1337x · Music|Torlock|LimeTorrents|RuTor|The Pirate Bay)/.test(source) ||
+        cells.some((c) => /^music$/i.test(content(c)))
+          ? 'music'
+          : undefined,
       date: icon('fa-calendar') || undefined,
     })
   }

@@ -19,16 +19,51 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
   const kbps =
     (track && !track.reported && track.kbps) ||
     status.kbps ||
-    (track && duration ? (track.bytes * 8) / duration / 1000 : undefined)
+    (track && duration && !/\.(mkv|mp4)$/i.test(track.file) ? (track.bytes * 8) / duration / 1000 : undefined)
   const info: Quality = {
     tags: track?.tags,
-    channels: status.channels || track?.channels,
-    codec: codecTag(status.codec, track?.codec),
+    profile: track?.profile,
+    caution: track?.caution,
+    reported: !kbps,
+    channels: track?.channels || status.channels,
+    codec: track?.profile ? codecTag(track.codec) : codecTag(status.codec, track?.codec),
     hz: status.hz || track?.hz,
     kbps,
     duration,
   }
 
+  useEffect(() => {
+    if (
+      !track ||
+      track.local ||
+      !/^https?:/.test(track.url) ||
+      !status.token ||
+      status.error ||
+      !(status.loading || (!native && status.playing))
+    )
+      return
+    const id = status.token
+    const timer = setTimeout(() => {
+      if (token.current !== id) return
+      if (native) {
+        // Native playback owns its own progress watchdog. This handles a stalled bridge before the service starts.
+        if (pending.current !== id) return
+        pending.current = ''
+        void service.command({ action: 'pause' }).catch(() => {})
+      } else audio.pause()
+      error('TorrServe не отвечает 12 секунд. Проверьте сеть и повторите запуск.')
+    }, 12000)
+    return () => clearTimeout(timer)
+  }, [
+    status.token,
+    status.index,
+    status.loading,
+    status.playing,
+    status.position,
+    status.error,
+    track?.url,
+    track?.local,
+  ])
   function error(message: string) {
     set((s) => ({ ...s, playing: false, loading: false, error: message }))
   }
@@ -95,7 +130,7 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
     }
     switch (action) {
       case 'play':
-        if (audio.error) void start(album, status.index)
+        if (audio.error || status.error) void start(album, status.index)
         else audio.play().catch(() => error('Не удалось продолжить воспроизведение'))
         break
       case 'pause':
@@ -165,6 +200,11 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
     audio.ontimeupdate = audio.onpause = audio.onplaying = audio.onwaiting = audio.onloadedmetadata = sync
     audio.onended = () => {
       const { album, status, start } = handlers.current
+      const expected = album?.tracks[status.index]?.duration
+      if (expected && audio.currentTime + 3 < expected) {
+        error('Поток TorrServe оборвался. Повторите запуск.')
+        return
+      }
       if (album && album.tracks[status.index + 1]) void start(album, status.index + 1)
       else set((s) => ({ ...s, playing: false, position: 0 }))
     }

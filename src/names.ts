@@ -7,7 +7,10 @@ export function comparable(text: string) {
 }
 
 const tech =
-  /(?:^|[\s,./–—-])(?:dolby[ .-]?atmos|true[ .-]?hd|dts(?:-hd)?|surround|sacd|[57][.,]1(?:ch)?|mlp|web(?:-dl|-?rip)?|cd[ -]?rip|vinyl[ -]?rip|flac|mp3|alac|wav(?:pack)?|m4a|ape|aac|ogg|opus|dsd\d*|lossless|tracks|потреково|discography|дискография|(?:16|24|32)\s*(?:-?\s*(?:bit|бит)|[/-]\s*\d+)|\d{2,4}(?:[.,]\d+)?\s*(?:k(?:hz|bps|bit|b\/s)?|кбит|кгц))(?=$|[^\p{L}\d]).*$/iu
+  /(?:^|[\s,./–—-])(?:(?:dolby[ .-]?)?atmos|apple music|(?:blu[ .-]?ray|pure)[ .-]?audio|e[ .-]?ac-?3|joc|true[ .-]?hd|dts(?:[ .-]hd)?(?:[ .-]ma)?|aiff?|mka|mkv|mp4|quad(?:raphonic)?|binaural|up[ .-]?mix|headphones?|spatial stereo|ai 5[.,]1|fake|surround|sacd|[57][.,]1(?:ch)?|mlp|web(?:-dl|-?rip)?|cd[ -]?rip|vinyl[ -]?rip|flac|mp3|alac|wav(?:pack)?|m4a|ape|aac|ogg|opus|dsd\d*|lossless|tracks|потреково|discography|дискография|(?:16|24|32)\s*(?:-?\s*(?:bit|бит)|[/-]\s*\d+)|\d{2,4}(?:[.,]\d+)?\s*(?:k(?:hz|bps|bit|b\/s)?|кбит|кгц))(?=$|[^\p{L}\d]).*$/iu
+// Strip one prefix at a time so that a leading quality tag never eats the album.
+const prefix =
+  /^(?:(?:(?:19|20)\d{2}|(?:dolby[ .-]?)?atmos|true[ .-]?hd|(?:blu[ .-]?ray|pure)[ .-]?audio|apple music|e[ .-]?ac-?3|joc|dts(?:[ .-]hd)?(?:[ .-]ma)?|5[.,]1(?:ch)?|7[.,]1(?:ch)?|mlp|aiff?|flac|sacd|surround|(?:16|24|32)[ -]?bit|\d{2,3}(?:[.,]\d)?\s*khz)[\s,.:–—-]+)+(?=\S)/i
 const leadingTrack = /^(?:\d{1,2}[-.])?(\d{1,3})(?:\s*[.)_-]\s*|\s+)/
 function base(raw: string) {
   return raw
@@ -29,13 +32,14 @@ export function trimCut(raw: string) {
 }
 
 export function cleanTerm(raw: string) {
-  const text = trimCut(base(raw))
+  const text = trimCut(base(raw)).replace(prefix, '')
   const stripped = text
     .replace(/^(?:0\d{1,2}\s+|\d{1,3}\s*[.)_-]\s*)/, '')
     .replace(/^(?:19|20)\d{2}\s*[-–—. ]+\s*(?=\S)/, '')
     .replace(tech, '')
+    .replace(/[\s.\-–—,]+$/g, '')
     .replace(/(?<=\S)\s+(?:19|20)\d\d$/, '')
-    .replace(/(?<=\S)\s+(?:44[.,]1|88(?:[.,]2)?|96|176[.,]4|192|320)$/, '')
+    .replace(/(?<=\S)\s+(?:44[.,]1|88(?:[.,]2)?|96|176[.,]4|192|320|384|448|640|768)$/, '')
     .replace(/^[\s.\-–—,]+|[\s.\-–—,]+$/g, '')
     .trim()
   return stripped || text
@@ -57,16 +61,21 @@ export function releaseName(raw: string) {
     /^(?:19|20)\d{2}\s*[-–—. ]+\s*(?=\S)/,
     '',
   )
-  const [first, ...rest] = text.split(/\s+[–—-]\s+/)
+  const [first, ...rest] = text.replace(/^0\d\s+[-–—]\s+/, '').split(/\s+[–—-]\s+/)
   if (!rest.length && /\s(?:discography|дискография)/i.test(first))
     return { artist: cleanTerm(first), name: 'Дискография' }
-  const artist = rest.length ? first.replace(/^0\d[.) ]+/, '').trim() : ''
+  const artist = rest.length ? cleanTerm(first) : ''
   const album = cleanTerm(rest.join(' - ') || first)
   return { artist, name: stripArtist(album, artist) || text || raw }
 }
 
 export function trackName(raw: string, artist: string) {
-  const stem = base(raw.replace(/\.(flac|mp3|alac|m4a|aiff?|ape|aac|ogg|opus|dsf|dff|wav|wv)$/i, ''))
+  const stem = base(
+    raw.replace(
+      /\.(flac|mp3|alac|m4a|aiff?|ape|aac|ogg|opus|dsf|dff|wav|wv|mka|mkv|mp4|ec3|eac3|mlp|thd|truehd|dts|dtshd)$/i,
+      '',
+    ),
+  )
   const name = stripArtist(stem.replace(leadingTrack, ''), artist).replace(tech, '').trim()
   return name || stem || raw
 }

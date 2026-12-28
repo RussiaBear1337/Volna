@@ -69,7 +69,7 @@ test('ambient art and the theme share a deterministic three-color palette', () =
 
 test('surround labels stay short and use measured channels where available', () => {
   const tags = audioTags('DOLBY ATMOS TrueHD 7.1ch DTS-HD MA / SACD')
-  assert.deepEqual(tags, ['Dolby Atmos', 'TrueHD', '7.1 CH', 'DTS-HD', 'SACD'])
+  assert.deepEqual(tags, ['Dolby Atmos', 'TrueHD', '7.1 CH', 'DTS-HD MA', 'SACD'])
   assert.equal(qualityName({ codec: 'FLAC (FREE LOSSLESS AUDIO CODEC)', channels: 6 }), 'FLAC 5.1')
   assert.equal(qualityName({ codec: 'FLAC', channels: 2, tags: ['7.1 CH'] }), 'FLAC')
   assert.equal(qualityName({ codec: 'TrueHD', tags: tags.slice(0, 3) }), 'TrueHD Atmos 7.1')
