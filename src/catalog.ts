@@ -117,8 +117,11 @@ const imageTag =
   /(?:\bimage(?:s)?\b|\bcue\b|\b(?:full|continuous)[ ._-]*(?:album|mix)\b|\biso\b|whole\s*(?:disc|album)|single\s*(?:file|track)|one\s*file|образ(?:ом|ы)?(?:\s|$|[\],+.)])|(?:одн(?:им|ого)|1)\s*(?:аудио)?файл|сплошн|единым|не\s*разбит|целиком)/i
 const imageFile =
   /^(?:(?:cd|disc|disk|диск|side|сторона)[ ._-]*[a-zа-я\d]*|album|tracks|full[ ._-]*album|[ab])$/i
+const software =
+  /(?:\b(?:4k[\s.-]*youtube|media[\s.-]*studio|converter|crack(?:ed)?|re[\s.-]?pack|portable|x64|x86|setup|installer)\b|\.(?:exe|dmg)\b)/i
 export function safeTitle(title: string) {
-  return !imageTag.test(title.replaceAll('_', ' '))
+  const name = title.normalize('NFKC').replaceAll('_', ' ')
+  return !imageTag.test(name) && !software.test(name)
 }
 
 export function quality(label: string): Partial<Quality> {
@@ -178,7 +181,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     const file = path.split('/').at(-1)!
     const stem = file.slice(0, -ext.length - 1)
     if (
-      !safeTitle(path) ||
+      imageTag.test(path.replaceAll('_', ' ')) ||
       imageFile.test(stem) ||
       /(?:^|[\s._-])(?:cd|disc|disk|диск|side|сторона)[ ._-]*[a-zа-я\d]{1,3}$/i.test(stem) ||
       !Number.isInteger(f.id) ||

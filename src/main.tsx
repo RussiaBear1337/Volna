@@ -1,4 +1,5 @@
-import { readEdition } from './native'
+import { CollectionIcon } from './Downloads'
+import { readEdition, showDownloads } from './native'
 import { artFor } from './ambient'
 import { attachBack, snapshot } from './gesture'
 import { PlaylistMenu } from './Playlists'
@@ -7,6 +8,7 @@ import { comparable } from './names'
 import { bySeeds, releaseCaution, caution } from './surround'
 import { hydrate, preference, savePreference } from './storage'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { App as AndroidApp } from '@capacitor/app'
 import {
@@ -64,7 +66,9 @@ function Volna() {
   const [submitted, submit] = useState('')
   const [visibleCount, showMore] = useState(48)
   const [refresh, reload] = useState(0)
-  const [page, go] = useState<Page>('home')
+  const [page, go] = useState<Page>(showDownloads ? 'saved' : 'home')
+  const [downloadView, setDownloadView] = useState(showDownloads)
+  const [collectionKey, remountCollection] = useState(0)
   const [menu, popup] = useState<Menu>(null)
   const [selection, choose] = useState<Selection>()
   const id = selection?.card.id
@@ -171,7 +175,11 @@ function Volna() {
     void savePreference('config', next).catch((e) => collection.tell(e.message))
   }
   const count = Number(!!config.hideFakes) + Number(filter.lossless) + Number(!!filter.codec)
-  function navigate(next: Page) {
+  function navigate(next: Page, downloads = false) {
+    if (next === 'saved') {
+      setDownloadView(downloads || collection.busy)
+      remountCollection((n) => n + 1)
+    }
     if (next === 'home') {
       history.current = []
       setSurround(false)
@@ -200,18 +208,35 @@ function Volna() {
     window.scrollTo(0, 0)
   }
   function back() {
+    retreat(false)
+  }
+  function retreat(slid: boolean) {
+    function reveal(update: () => void, y: number) {
+      flushSync(update)
+      window.scrollTo(0, y)
+      for (const effect of document.querySelector('.stage')?.getAnimations({ subtree: true }) || []) {
+        if (effect instanceof CSSAnimation && ['lift-in', 'page-in'].includes(effect.animationName))
+          effect.finish()
+      }
+    }
     const dismiss = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')).at(-1)
     if (dismiss) {
       dismiss.click()
       return
     }
-    if (full) return closePlayer()
+    if (full) return slid ? flushSync(() => showSheet('closed')) : closePlayer()
     if (menu) return popup(null)
     if (selection) {
       if (album && index !== undefined && detail && detail.albums.length > 1) {
+        if (slid) return reveal(() => pick(undefined), albumScroll.current)
         albumTransition(detailArt, discArt(index), () => pick(undefined), albumScroll.current)
         return
       }
+      if (slid)
+        return reveal(() => {
+          choose(undefined)
+          pick(undefined)
+        }, scroll.current)
       albumTransition(
         detailArt,
         cardArt(selection.card.id),
@@ -225,11 +250,16 @@ function Volna() {
     }
     const previous = history.current.pop()
     if (previous) {
-      go(previous.page)
-      search(previous.query)
-      submit(previous.submitted)
-      if (previous.page === 'home') setSurround(false)
-      input.current?.blur()
+      function restore() {
+        if (!previous) return
+        go(previous.page)
+        search(previous.query)
+        submit(previous.submitted)
+        if (previous.page === 'home') setSurround(false)
+        input.current?.blur()
+      }
+      if (slid) return reveal(restore, previous.scroll)
+      restore()
       requestAnimationFrame(() => window.scrollTo(0, previous.scroll))
       return
     }
@@ -243,22 +273,27 @@ function Volna() {
       ? albumUnder.current
       : discUnder.current
     : history.current.at(-1)?.screen
-  const backRef = useRef(back)
-  backRef.current = back
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const backRef = useRef(retreat)
+  backRef.current = retreat
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') backRef.current()
+      if (e.key === 'Escape') backRef.current(false)
       if (e.key === '/' && !(e.target instanceof HTMLInputElement)) {
         e.preventDefault()
         navigate('search')
       }
     }
+    const downloads = () => navigateRef.current('saved', true)
+    window.addEventListener('volnaDownloads', downloads)
     window.addEventListener('keydown', key)
     const detach = attachBack(
-      () => backRef.current(),
+      (slid) => backRef.current(slid),
       () => below.current,
     )
     return () => {
+      window.removeEventListener('volnaDownloads', downloads)
       window.removeEventListener('keydown', key)
       detach()
     }
@@ -421,7 +456,14 @@ function Volna() {
                     )}
                   </section>
                 ) : page === 'saved' ? (
-                  <CollectionView p={player} config={config} open={open} browse={() => navigate('search')} />
+                  <CollectionView
+                    key={collectionKey}
+                    downloads={downloadView}
+                    p={player}
+                    config={config}
+                    open={open}
+                    browse={() => navigate('search')}
+                  />
                 ) : (
                   <>
                     <div className="heading">
@@ -632,7 +674,11 @@ function Volna() {
                   <nav>
                     {nav.map(({ label, icon: Icon, click, active }) => (
                       <button key={label} onClick={click} className={active ? 'on' : ''}>
-                        <Icon size={22} strokeWidth={active ? 2.45 : 1.9} />
+                        {Icon === Library ? (
+                          <CollectionIcon />
+                        ) : (
+                          <Icon size={22} strokeWidth={active ? 2.45 : 1.9} />
+                        )}
                         {label}
                       </button>
                     ))}
@@ -648,16 +694,9 @@ function Volna() {
             )}
             <CastSheet p={player} />
             <PlaylistMenu />
-            {collection.converting !== undefined && (
-              <div className="conversion-progress" role="status">
-                <span>Экспорт MKV · {collection.converting}%</span>
-                <progress max="100" value={collection.converting} />
-              </div>
-            )}
-            {(collection.busy || collection.message) && (
+            {collection.message && (
               <div className="toast" role="status">
-                {collection.busy && <LoaderCircle className="animate-spin" size={17} />}
-                {collection.busy || collection.message}
+                {collection.message}
               </div>
             )}
           </div>

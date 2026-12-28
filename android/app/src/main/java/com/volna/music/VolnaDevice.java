@@ -16,11 +16,23 @@ import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "VolnaDevice")
 public final class VolnaDevice extends Plugin {
+    static boolean largeMemory(android.content.Context context) {
+        android.app.ActivityManager manager =
+                context.getSystemService(android.app.ActivityManager.class);
+        android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(info);
+        return !manager.isLowRamDevice() && info.totalMem >= 10L * 1024 * 1024 * 1024;
+    }
+
     @PluginMethod
     public void edition(PluginCall call) {
         call.resolve(
                 new JSObject()
                         .put("full", "full".equals(BuildConfig.FLAVOR))
+                        .put("largeMemory", largeMemory(getContext()))
+                        .put(
+                                "downloads",
+                                getActivity().getIntent().getBooleanExtra("downloads", false))
                         .put("version", BuildConfig.VERSION_NAME));
     }
 

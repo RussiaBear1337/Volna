@@ -10,70 +10,93 @@ export function snapshot() {
   copy.style.top = -scrollY + 'px'
   return copy
 }
-export function attachBack(back: () => void, previous: () => HTMLElement | undefined) {
+export function attachBack(back: (slid: boolean) => void, previous: () => HTMLElement | undefined) {
   let layer: HTMLElement | null = null,
-    under: HTMLElement | undefined
+    under: HTMLElement | undefined,
+    shade: HTMLElement | undefined
+  let frame = 0,
+    progress = 0,
+    settling = false
+  let timer = 0
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
   function clear() {
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+    frame = 0
+    settling = false
     if (layer) {
       layer.classList.remove('drag-back')
-      for (const k of ['transform', 'transform-origin', 'border-radius', 'transition'])
-        layer.style.removeProperty(k)
+      for (const key of ['transition', 'transform', '--back-bottom']) layer.style.removeProperty(key)
     }
     under?.remove()
-    under = undefined
+    shade?.remove()
+    shade = under = undefined
     layer = null
   }
-  function gesture(e: Event) {
-    const { action, progress, edge } = (e as CustomEvent<{ action: string; progress: number; edge: number }>)
-      .detail
-    if (action === 'commit') {
-      clear()
-      back()
-      return
+  function draw() {
+    frame = 0
+    if (!layer || !shade) return
+    layer.style.transform = 'translate3d(' + progress * 100 + '%,0,0)'
+    shade.style.opacity = String(0.26 * (1 - progress))
+  }
+  function start() {
+    clear()
+    if (reduced() || document.querySelector('[data-dismiss],.menu,.full-player.closing')) return
+    layer = document.querySelector<HTMLElement>('.full-player')
+    if (!layer) {
+      under = previous()
+      layer = document.querySelector<HTMLElement>('.surface')
+      if (!under || !layer) return clear()
+      layer.before(under)
+      layer.style.setProperty('--back-bottom', window.scrollY + innerHeight + 'px')
     }
-    if (action === 'cancel') {
-      if (!layer) return
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        clear()
-        return
-      }
-      const node = layer
-      node.style.transition = 'transform .2s ease-out, border-radius .2s ease-out'
-      node.style.transform = 'none'
-      node.style.borderRadius = '0'
-      const old = under
-      setTimeout(() => {
-        if (node === layer && old === under && node.style.transform === 'none') clear()
-      }, 205)
-      return
-    }
-    if (action === 'start') {
-      clear()
+    // Complete a still-running entry animation once; changing transform must not replay it.
+    for (const animation of layer.getAnimations({ subtree: true })) {
       if (
-        document.querySelector('[data-dismiss],.menu') ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches
+        animation instanceof CSSAnimation &&
+        ['sheet-up', 'page-in', 'lift-in'].includes(animation.animationName)
       )
-        return
-      layer = document.querySelector<HTMLElement>('.full-player')
-      if (!layer) {
-        under = previous()
-        layer = document.querySelector<HTMLElement>('.surface')
-        if (!under || !layer) {
-          clear()
-          return
-        }
-        layer.before(under)
-      }
-      layer.classList.add('drag-back')
-      layer.style.transition = 'none'
-      layer.style.transformOrigin =
-        'center ' + ((layer.classList.contains('full-player') ? 0 : window.scrollY) + innerHeight / 2) + 'px'
+        animation.finish()
     }
-    if (!layer) return
-    const t = Math.min(1, Math.max(0, progress))
-    layer.style.transform =
-      'translate3d(' + (edge === 1 ? -1 : 1) * t * innerWidth * 0.22 + 'px,0,0) scale(' + (1 - 0.12 * t) + ')'
-    layer.style.borderRadius = t * 38 + 'px'
+    shade = document.createElement('div')
+    shade.className = 'back-shade'
+    layer.before(shade)
+    layer.classList.add('drag-back')
+    layer.style.transition = 'none'
+    progress = 0
+    draw()
+  }
+  function settle(commit: boolean) {
+    if (settling) return
+    if (!layer && commit) start()
+    if (!layer || !shade) {
+      if (commit) back(false)
+      return
+    }
+    settling = true
+    cancelAnimationFrame(frame)
+    draw()
+    const duration = reduced() ? 0 : Math.round(115 + 115 * (commit ? 1 - progress : progress))
+    const timing = duration + 'ms cubic-bezier(.22,1,.36,1)'
+    // Flush once at release, never force layout during progress events.
+    void layer.offsetWidth
+    layer.style.transition = 'transform ' + timing
+    shade.style.transition = 'opacity ' + timing
+    progress = commit ? 1 : 0
+    draw()
+    timer = window.setTimeout(() => {
+      if (commit) back(true)
+      clear()
+    }, duration + 16)
+  }
+  function gesture(e: Event) {
+    const detail = (e as CustomEvent<{ action: string; progress: number }>).detail
+    if (detail.action === 'commit') return settle(true)
+    if (detail.action === 'cancel') return settle(false)
+    if (detail.action === 'start' && !settling) start()
+    if (!layer || settling) return
+    progress = Math.max(0, Math.min(1, detail.progress || 0)) * 0.92
+    if (!frame) frame = requestAnimationFrame(draw)
   }
   window.addEventListener('volnaBack', gesture)
   return () => {

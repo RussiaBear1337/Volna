@@ -141,7 +141,8 @@ public class AudioService extends Service {
                 new LibVLC(
                         this,
                         new java.util.ArrayList<>(
-                                Arrays.asList("--no-video", "--network-caching=900")));
+                                Arrays.asList("--no-video","--network-caching=900",
+                                    VolnaDevice.largeMemory(this) ? "--file-caching=1000" : "--file-caching=300")));
         player = new MediaPlayer(vlc);
         player.setEventListener(this::onEvent);
     }

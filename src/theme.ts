@@ -4,7 +4,29 @@ import { createContext, useContext, useEffect, useState, type CSSProperties } fr
 
 type Palette = { accent: string; shade: string; glow: string; mist: string }
 const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212', mist: '#121212' }
+import { largeMemory } from './native'
 const cache = new Map<string, Palette>()
+// Keep recent decoded images warm under a pixel budget. WebView remains free to evict under pressure.
+const recent = new Map<string, HTMLImageElement>()
+let pixels = 0
+function remember(src: string, img: HTMLImageElement) {
+  const count = img.naturalWidth * img.naturalHeight
+  const limit = ((largeMemory ? 48 : 12) * 1024 * 1024) / 4
+  if (!count || count > limit) return
+  const existing = recent.get(src)
+  if (existing) {
+    recent.delete(src)
+    pixels -= existing.naturalWidth * existing.naturalHeight
+  }
+  while (pixels + count > limit && recent.size) {
+    const first = recent.keys().next().value!
+    const oldest = recent.get(first)!
+    pixels -= oldest.naturalWidth * oldest.naturalHeight
+    recent.delete(first)
+  }
+  recent.set(src, img)
+  pixels += count
+}
 const thief = new ColorThief()
 function rgb(values: number[]) {
   return 'rgb(' + values.map(Math.round).join(',') + ')'
@@ -50,14 +72,18 @@ export function useColors(src?: string) {
     }
     const known = ambientPalette(src) ?? cache.get(src)
     if (known) {
+      const warm = recent.get(src)
+      if (warm) remember(src, warm)
       set(known)
       return
     }
     const image = new Image()
+    image.decoding = 'async'
     image.onload = () => {
       try {
         const p = palette(image)
-        if (cache.size >= 80) cache.delete(cache.keys().next().value!)
+        remember(src, image)
+        if (cache.size >= (largeMemory ? 144 : 80)) cache.delete(cache.keys().next().value!)
         cache.set(src, p)
         set(p)
       } catch {

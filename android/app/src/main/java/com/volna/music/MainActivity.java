@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
         registerPlugin(VolnaAudio.class);
+        registerPlugin(VolnaTransfers.class);
         registerPlugin(VolnaDevice.class);
         registerPlugin(VolnaCast.class);
         if ("full".equals(BuildConfig.FLAVOR)) {
@@ -34,6 +35,24 @@ public class MainActivity extends BridgeActivity {
         }
         super.onCreate(state);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.Display display = getDisplay();
+            if (display != null) {
+                android.view.Display.Mode current = display.getMode();
+                float rate = 0;
+                for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                            && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                            && mode.getRefreshRate() <= 121)
+                        rate = Math.max(rate, mode.getRefreshRate());
+                }
+                if (rate > 60.5f) {
+                    android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
+                    params.preferredRefreshRate = rate;
+                    getWindow().setAttributes(params);
+                }
+            }
+        }
         if (android.os.Build.VERSION.SDK_INT >= 29)
             getWindow().setNavigationBarContrastEnforced(false);
         getOnBackPressedDispatcher()
@@ -75,6 +94,14 @@ public class MainActivity extends BridgeActivity {
                                 emit("commit", 1, 0);
                             }
                         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra("downloads", false) && bridge != null)
+            bridge.getWebView()
+                    .evaluateJavascript("window.dispatchEvent(new Event('volnaDownloads'))", null);
     }
 
     // Called once after the WebView restores its settings, only for local, non-demo playback.

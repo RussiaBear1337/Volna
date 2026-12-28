@@ -36,15 +36,15 @@ type MB = {
 const apple = 'https://itunes.apple.com/'
 const brainz = 'https://musicbrainz.org/ws/2/'
 const mbHeaders: Record<string, string> = native
-  ? { 'User-Agent': 'Volna/1.4.1 (https://github.com/RussiaBear1337/Volna)' }
+  ? { 'User-Agent': 'Volna/1.4.2 (https://github.com/RussiaBear1337/Volna)' }
   : {}
-const maxEntries = 56
+import { largeMemory } from './native'
 const cache = new Map<string, Metadata>()
 const tracks = new Map<string, Recording[]>()
 const inFlight = new WeakMap<AbortSignal, Map<string, Promise<Metadata | undefined>>>()
 const pendingTracks = new WeakMap<AbortSignal, Map<string, Promise<Recording[]>>>()
 function remember<T>(map: Map<string, T>, key: string, value: T) {
-  if (map.size >= maxEntries) map.delete(map.keys().next().value!)
+  if (map.size >= (largeMemory ? 96 : 56)) map.delete(map.keys().next().value!)
   map.set(key, value)
 }
 

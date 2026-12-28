@@ -19,6 +19,11 @@ import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "VolnaAudio")
 public class VolnaAudio extends Plugin {
+    // Repeated visits to an album usually need the same 64 KiB headers. Do not retain media payloads.
+    private final android.util.LruCache<String,byte[]> ranges = new android.util.LruCache<>(64);
+    @Override public void load(){
+        if(VolnaDevice.largeMemory(getContext()))ranges.resize(384);
+    }
     private final ExecutorService readers = Executors.newFixedThreadPool(3);
 
     @PluginMethod public void ensureLocalServer(PluginCall call) {
@@ -122,11 +127,18 @@ public class VolnaAudio extends Plugin {
     @PluginMethod public void read(PluginCall call) {
         readers.execute(() -> {
             try {
-                byte[] data = readRange(call.getString("url", ""), call.getData().optLong("offset"), 65536);
+                String url=call.getString("url","");
+                long offset=call.getData().optLong("offset");
+                String key=url+"\n"+offset;
+                byte[] data=ranges.get(key);
+                if(data==null){
+                    data=readRange(url,offset,65536);
+                    if(data.length==65536&&url.matches(".*[?&]link=[0-9a-fA-F]{40}&.*"))ranges.put(key,data);
+                }
                 call.resolve(new JSObject().put("base64", Base64.encodeToString(data, Base64.NO_WRAP)));
             } catch (IOException e) { call.reject("Не удалось получить заголовок трека"); }
         });
     }
 
-    @Override protected void handleOnDestroy() { readers.shutdownNow(); }
+    @Override protected void handleOnDestroy() { readers.shutdownNow();ranges.evictAll(); }
 }

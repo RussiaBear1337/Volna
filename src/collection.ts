@@ -1,7 +1,7 @@
 import { stripArtist } from './names'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { loadLibrary, persist, type Song, type Playlist, type TrackRef } from './storage'
-import { Directory, Filesystem } from '@capacitor/filesystem'
+import { beginTransfer, observeTransfers, useBusy } from './transfers'
 import type { Album, Release, Track } from './catalog'
 import { native } from './http'
 import { service } from './bridge'
@@ -58,10 +58,8 @@ export function useCollection() {
   const [playlists, showLists] = useState<Playlist[]>([])
   const [ready, setReady] = useState(false)
   const [message, tell] = useState('')
-  const [busy, progress] = useState('')
+  const busy = useBusy()
   const [target, menu] = useState<Song>()
-  const [converting, percent] = useState<number>()
-  const lock = useRef(false)
   const state = useRef<Shelf>({})
   const lists = useRef<Playlist[]>([])
   function commit(rows: Shelf, next = lists.current) {
@@ -70,10 +68,10 @@ export function useCollection() {
     lists.current = next
     change(records)
     showLists(next)
-    void persist({ records, playlists: next }).catch((e) => tell(e.message))
+    return persist({ records, playlists: next }).catch((e) => tell(e.message))
   }
   function publish(entry: Entry) {
-    commit({ ...state.current, [entry.card.id]: entry })
+    return commit({ ...state.current, [entry.card.id]: entry })
   }
   function saveList(name: string, id?: string, add?: Song) {
     const title = name.trim().slice(0, 100)
@@ -191,64 +189,22 @@ export function useCollection() {
     })
     if (rest.length !== ids.length) localStorage.setItem('volna.favorites', JSON.stringify(rest))
   }
-  async function download(r: Release, a: Album, t?: Track) {
-    if (lock.current) return
+  useEffect(() => {
+    if (!ready) return
+    return observeTransfers(async (r, files) => {
+      const entry = combine(state.current[r.id], r)
+      entry.files = { ...entry.files, ...files }
+      await publish(entry)
+    })
+  }, [ready])
+  async function download(r: Release, a: Album, t?: Track, mkv = false) {
     if (!native) {
-      tell('Скачивание в Music/Volna доступно в приложении Android.')
+      tell('Скачивание доступно в приложении Android.')
       return
     }
-    const pending = (t ? [t] : a.tracks).filter((track) => !state.current[r.id]?.files[trackId(track)])
-    if (!pending.length) return
-    lock.current = true
-    progress('Подготовка загрузки…')
-    try {
-      if (
-        (await service.storage()).legacy &&
-        (await Filesystem.requestPermissions()).publicStorage !== 'granted'
-      )
-        throw Error('Разрешите сохранение файлов в настройках Android.')
-      for (const [i, track] of pending.entries()) {
-        const label = 'Скачивание ' + (i + 1) + ' из ' + pending.length + ' · '
-        progress(label + track.name)
-        const temp = 'volna-' + Date.now() + '-' + i + '.part'
-        const options = { directory: Directory.Cache, path: temp }
-        const listener = await Filesystem.addListener('progress', (e) => {
-          if (e.url === track.url && e.bytes > 0)
-            progress(label + Math.min(99, Math.floor((e.bytes * 100) / track.bytes)) + '%')
-        })
-        try {
-          await Filesystem.downloadFile({
-            ...options,
-            url: track.url,
-            progress: true,
-            connectTimeout: 12000,
-            readTimeout: 90000,
-          })
-          const { uri } = await service.publish({
-            temp,
-            title: [a.artist, a.name, track.name].filter(Boolean).join(' - '),
-            file: track.file,
-            bytes: track.bytes,
-          })
-          const entry = combine(state.current[r.id], r)
-          entry.files = { ...entry.files, [trackId(track)]: uri }
-          publish(entry)
-        } finally {
-          await listener.remove()
-          await Filesystem.deleteFile(options).catch(() => {})
-        }
-      }
-      tell('Сохранено в Music/Volna')
-    } catch (e) {
-      tell(
-        e instanceof Error && /[А-Яа-я]/.test(e.message)
-          ? e.message
-          : 'Загрузка прервалась. Проверьте TorrServe и свободное место.',
-      )
-    } finally {
-      lock.current = false
-      progress('')
-    }
+    const files = state.current[r.id]?.files || {}
+    const tracks = (t ? [t] : a.tracks).filter((track) => mkv || !files[trackId(track)])
+    await beginTransfer(r, a, tracks, mkv, files)
   }
   function localize(a: Album) {
     if (a.playlist) return a
@@ -260,8 +216,6 @@ export function useCollection() {
     target,
     menu,
     tell,
-    converting,
-    percent,
     saveList,
     removeList,
     toggleSong,

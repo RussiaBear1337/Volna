@@ -5,6 +5,7 @@ import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
 import { releaseCaution, type Caution } from './surround'
 import { demo } from './demo'
+import { waitForTransfers } from './transfers'
 
 export function useLibrary(config: Config, query: string, refresh: number, surround = false) {
   const [results, set] = useState<Release[]>([])
@@ -233,6 +234,7 @@ export function useDetail(
         while (pending.length && !signal.aborted) {
           const { track } = order(pending)
           try {
+            await waitForTransfers(signal)
             const info = await probe(track, signal)
             if (signal.aborted || !release) return
             Object.assign(track, info)

@@ -125,7 +125,7 @@ export function Card({ r, p, open, enqueue }: CardProps) {
   return (
     <article ref={ref} className="card" data-release={r.id} style={colors}>
       <button className="cover" onClick={() => open()} aria-label={'Открыть ' + r.title}>
-        <img loading="lazy" src={src} alt="" />
+        <img loading="lazy" decoding="async" src={src} alt="" />
         {r.albums.length > 1 && (
           <span className="disc">
             <Layers3 size={15} /> Альбомы · {r.albums.length}

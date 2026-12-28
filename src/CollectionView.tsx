@@ -1,3 +1,4 @@
+import { Downloads } from './Downloads'
 import { artFor } from './ambient'
 import { Playlists, TrackMenu } from './Playlists'
 import type { Player } from './player'
@@ -73,7 +74,7 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
   return (
     <article className="card saved-card" data-release={r.id} style={colors}>
       <button className="cover" onClick={show} aria-label={'Открыть ' + label.toLowerCase() + ' ' + title}>
-        <img loading="lazy" src={cover} alt="" />
+        <img loading="lazy" decoding="async" src={cover} alt="" />
         <span className="disc">
           <Icon size={13} />
           {label}
@@ -111,20 +112,23 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
   )
 }
 export function CollectionView({
+  downloads,
   open,
   browse,
   p,
   config,
 }: {
+  downloads: boolean
   p: Player
   config: Config
   open: (s: Selection) => void
   browse: () => void
 }) {
   const { records, ready, playlists } = useShelf()
-  const [filter, choose] = useState<Kind | 'Все'>('Все')
+  const [filter, choose] = useState<Kind | 'Все' | 'Загрузки' | 'Плейлисты'>(downloads ? 'Загрузки' : 'Все')
+  const special = filter === 'Загрузки' || filter === 'Плейлисты'
   const tiles: Tile[] = []
-  for (const entry of Object.values(records).sort((a, b) => b.time - a.time)) {
+  for (const entry of special ? [] : Object.values(records).sort((a, b) => b.time - a.time)) {
     const { card: r, likes, files } = entry
     const saved = filter === 'Скачано'
     if (!saved && likes.includes('release'))
@@ -153,25 +157,24 @@ export function CollectionView({
   return (
     <>
       <div className="heading">
-        <h1>
-          Коллекция <small>{visible.length}</small>
-        </h1>
+        <h1>Коллекция {!special && <small>{visible.length}</small>}</h1>
       </div>
-      {filter === 'Все' && <Playlists p={p} config={config} />}
       <div className="shelf-tabs">
-        {(['Все', 'Раздачи', 'Альбомы', 'Треки', 'Скачано'] as const).map((f) => (
+        {(['Все', 'Загрузки', 'Плейлисты', 'Скачано', 'Раздачи', 'Альбомы', 'Треки'] as const).map((f) => (
           <button
             key={f}
             className={'pill ' + (filter === f ? 'selected' : '')}
             aria-pressed={filter === f}
             onClick={() => choose(f)}
           >
-            {f === 'Скачано' && <Download size={14} />}
+            {f === 'Загрузки' && <Download size={14} />}
             {f}
           </button>
         ))}
       </div>
-      {ready && !visible.length && !(filter === 'Все' && playlists.length) && (
+      {filter === 'Загрузки' && <Downloads />}
+      {(filter === 'Все' || filter === 'Плейлисты') && <Playlists p={p} config={config} />}
+      {!special && ready && !visible.length && !(filter === 'Все' && playlists.length) && (
         <section className="empty unavailable">
           <div className="status-icon">{filter === 'Скачано' ? <Download /> : <Library />}</div>
           <h2>{filter === 'Скачано' ? 'Нет скачанных треков' : 'Здесь пока пусто'}</h2>

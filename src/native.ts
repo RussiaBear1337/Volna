@@ -1,24 +1,27 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 export const device = registerPlugin<{
-  edition(): Promise<{ full: boolean; version: string }>
+  edition(): Promise<{ full: boolean; version: string; largeMemory?: boolean; downloads?: boolean }>
   copy(options: { text: string }): Promise<void>
   open(options: { url: string }): Promise<void>
   backup(options: { json?: string }): Promise<{ json?: string; cancelled?: boolean } | undefined>
 }>('VolnaDevice')
 export let isFull = Capacitor.isPluginAvailable('Lossless')
-export let version = '1.4.1'
+export let largeMemory = false
+export let showDownloads = false
+export let version = '1.4.2'
 export async function readEdition() {
   if (!Capacitor.isNativePlatform()) return
   try {
     const result = await device.edition()
     if (typeof result?.full === 'boolean') isFull = result.full
+    largeMemory = !!result?.largeMemory
+    showDownloads = !!result?.downloads
     if (result?.version) version = result.version
   } catch {
     /* Older native hosts only advertise the plugin list. */
   }
 }
 export const converter = registerPlugin<{
-  addListener(event: 'progress', cb: (value: { percent: number }) => void): Promise<PluginListenerHandle>
   inspect(options: { url: string; demux: string }): Promise<{
     codec: string
     profile: string
@@ -28,13 +31,6 @@ export const converter = registerPlugin<{
     hz: number
     duration: number
   }>
-  convert(options: {
-    url: string
-    local?: string
-    name: string
-    cover: string
-    bytes: number
-  }): Promise<{ uri: string }>
 }>('Lossless')
 export type Receiver = { id: string; name: string }
 export const casting = registerPlugin<{

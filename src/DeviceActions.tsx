@@ -1,13 +1,10 @@
-import { Filesystem } from '@capacitor/filesystem'
-import { service } from './bridge'
 import { codecTag } from './quality'
 import { createPortal } from 'react-dom'
 import { useRef, useState, type ReactNode } from 'react'
-import { ArrowDownToLine, FileUp, FileVideo, Magnet, X } from 'lucide-react'
+import { ArrowDownToLine, FileUp, FileAudio, Magnet, X } from 'lucide-react'
 import { native } from './http'
-import { useShelf, trackId } from './collection'
-import { device, isFull, converter, copyText } from './native'
-import { artFor, jpeg } from './ambient'
+import { useShelf } from './collection'
+import { device, isFull, copyText } from './native'
 import { persist, exportLibrary, decodeBackup, savePreference } from './storage'
 import type { Album, Release, Track } from './catalog'
 
@@ -178,7 +175,7 @@ export function Convert({ r, a, t, close }: { r: Release; a: Album; t?: Track; c
         (track) =>
           r.demo ||
           (!['FLAC', 'ALAC', 'WAV', 'AIFF', 'M4A'].includes(codecTag(track.codec)) &&
-            !/\.(?:flac|wav|aiff?|m4a|alac)$/i.test(track.file)) ||
+            (track.profile || !/\.(?:flac|wav|aiff?|m4a|alac)$/i.test(track.file))) ||
           (track.channels && track.channels !== 6) ||
           (!track.reported && track.bits && track.bits > 24),
       )
@@ -189,46 +186,16 @@ export function Convert({ r, a, t, close }: { r: Release; a: Album; t?: Track; c
       return
     }
     close?.()
-    shelf.percent(0)
-    let current = 0
-    let listener
-    try {
-      if (
-        (await service.storage()).legacy &&
-        (await Filesystem.requestPermissions()).publicStorage !== 'granted'
-      )
-        throw Error('Разрешите запись в Movies/Volna')
-      listener = await converter.addListener('progress', (e) =>
-        shelf.percent(Math.min(100, Math.floor((current * 100 + e.percent) / tracks.length))),
-      )
-      const cover = await jpeg(artFor(a))
-      for (const song of tracks) {
-        const local = shelf.records[r.id]?.files[trackId(song)] || song.local
-        await converter.convert({
-          url: song.url,
-          local,
-          bytes: song.bytes,
-          cover,
-          name: [a.artist, a.name, song.name].filter(Boolean).join(' - '),
-        })
-        current++
-      }
-      shelf.tell('Готово · Movies/Volna · ' + current + ' MKV')
-    } catch (e) {
-      shelf.tell((e as Error).message + (current ? ' · Готово ' + current + ' из ' + tracks.length : ''))
-    } finally {
-      shelf.percent(undefined)
-      void listener?.remove()
-    }
+    await shelf.download(r, a, t, true)
   }
   return (
     <button
       className="line-action convert"
-      disabled={shelf.converting !== undefined}
+      disabled={shelf.busy || !shelf.ready}
       onClick={() => void start()}
     >
-      <FileVideo size={18} />
-      Конвертировать в видео (.mkv 5.1)
+      <FileAudio size={18} />
+      Собрать MKV · PCM 5.1
     </button>
   )
 }
