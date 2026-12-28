@@ -40,7 +40,7 @@ test('fresh install uses auto with local TorrServe and no API key; explicit pref
 
 test('home searches both music formats and preserves Unicode, plus and ampersands in queries', () => {
   const text = 'Волна + & #1'
-  for (const [source, url] of Object.entries(publicUrls(text))) {
+  for (const [source, url] of Object.entries(publicUrls(text, 'global'))) {
     const u = new URL(url)
     assert.equal(u.protocol, 'https:')
     assert.equal(u.searchParams.get('q'), text)
@@ -99,12 +99,12 @@ test('public search never sends Jackett credentials and tolerates a failed provi
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url)
-    assert.deepEqual(opts.headers, {})
+    assert.equal(new Headers(opts.headers).has('X-Api-Key'), false)
     if (url.includes('apibay.org')) return new Response('offline', { status: 503 })
     return Response.json({ torrents: [csv], next: 123 })
   })
-  const hits = await publicSearch('Море', new AbortController().signal)
-  assert.equal(calls.length, 2)
+  const hits = await publicSearch('Море', new AbortController().signal, undefined, { region: 'global' })
+  assert.equal(calls.length, 8)
   assert.equal(hits.candidates[0].title, csv.name)
   assert.deepEqual(hits.unavailable, ['APIBay'])
 })
@@ -114,8 +114,10 @@ test('clicking a result verifies the tree and suppresses cue and image torrents'
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     assert.ok(!JSON.stringify([url, opts]).includes('private'))
-    if (url.includes('apibay.org')) return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
+    if (url.includes('thepiratebay.zone'))
+      return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
     if (url.includes('torrents-csv.com')) return Response.json({ torrents: [csv] })
+    if (url.startsWith('https://')) return Response.json([])
     assert.equal(url, initial.torr + '/torrents')
     const body = JSON.parse(opts.body as string)
     assert.equal(body.action, 'add')
@@ -148,11 +150,11 @@ test('unreachable TorrServe does not block the search list', async (ctx) => {
   const results: Release[] = []
   let requests = 0
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('apibay.org'))
+    if (url.includes('thepiratebay.zone'))
       return Response.json(
         Array.from({ length: 10 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
-    if (url.includes('torrents-csv.com')) return Response.json([])
+    if (url.startsWith('https://')) return Response.json([])
     requests++
     throw new TypeError('Network unavailable')
   })
@@ -195,11 +197,11 @@ test('both Android launcher icons use only the three base vector drawables', asy
 test('one rejected magnet does not stop the remaining file checks', async (ctx) => {
   const results: Release[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
-    if (url.includes('apibay.org'))
+    if (url.includes('thepiratebay.zone'))
       return Response.json(
         Array.from({ length: 5 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
-    if (url.includes('torrents-csv.com')) return Response.json([])
+    if (url.startsWith('https://')) return Response.json([])
     const hash = new URL(JSON.parse(opts.body as string).link).searchParams.get('xt')!.split(':').at(-1)!
     if (!hash.startsWith('4')) return new Response(null, { status: 400 })
     return Response.json({

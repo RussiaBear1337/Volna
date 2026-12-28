@@ -73,7 +73,7 @@ jobs:
           apk=Volna-debug.apk
           aapt2 dump badging "$apk" > badging.txt
           grep -F "package: name='com.volna.music'" badging.txt
-          grep -F "versionCode='$((120000 + GITHUB_RUN_NUMBER))'" badging.txt
+          grep -F "versionCode='$((130000 + GITHUB_RUN_NUMBER))'" badging.txt
           grep -F "launchable-activity: name='com.volna.music.MainActivity'" badging.txt
           grep -E "^native-code: .*'arm64-v8a'" badging.txt
           for icon in ic_launcher ic_launcher_round; do

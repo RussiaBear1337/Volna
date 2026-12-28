@@ -1,3 +1,4 @@
+import { codecTag } from './quality'
 import {
   ChevronDown,
   ChevronUp,
@@ -171,7 +172,9 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
           <h2 className="truncate">{p.track.name}</h2>
           <p className="truncate">{p.album.artist}</p>
           <div className="specs">
-            {[p.info.codec, rateText(p.info), freq(p.info.hz)].filter(Boolean).join(' • ')}
+            {[codecTag(p.info.codec, p.track.codec), rateText(p.info), freq(p.info.hz)]
+              .filter(Boolean)
+              .join(' • ')}
           </div>
         </div>
         <Timeline p={p} />

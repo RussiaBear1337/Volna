@@ -55,7 +55,7 @@ test('keeps APIBay results visible before the second provider finishes', async (
     finish = resolve
   })
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('apibay.org'))
+    if (url.includes('thepiratebay.zone'))
       return Response.json([{ info_hash: 'f'.repeat(40), name: 'North - Blue [FLAC]', seeders: 20 }])
     return delayed
   })
@@ -76,7 +76,11 @@ test('strips torrent labels and requests 600px artwork from iTunes', async (ctx)
     if (url.startsWith('https://itunes.apple.com'))
       return Response.json({
         results: [
-          { collectionName: 'Trench', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg' },
+          {
+            artistName: 'Twenty One Pilots',
+            collectionName: 'Trench',
+            artworkUrl100: 'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+          },
         ],
       })
     return new Response(await readFile('public/demo/0.webp'))
@@ -94,13 +98,23 @@ test('invalid images and failed HTTP responses fall through Deezer to Cover Art 
     seen.push(new URL(url).hostname)
     if (url.includes('itunes.apple.com')) return new Response(null, { status: 503 })
     if (url.includes('deezer.com'))
-      return Response.json({ data: [{ cover_big: 'https://cdn.dzcdn.net/a.jpg' }] })
+      return Response.json({
+        data: [{ artist: { name: 'Volna' }, title: 'Amber', cover_big: 'https://cdn.dzcdn.net/a.jpg' }],
+      })
     if (url.includes('dzcdn.net')) return new Response('<html>')
     if (url.includes('musicbrainz.org'))
-      return Response.json({ releases: [{ id: '10000000-0000-0000-0000-000000000001' }] })
+      return Response.json({
+        releases: [
+          {
+            'artist-credit': [{ name: 'Volna' }],
+            title: 'Amber',
+            id: '10000000-0000-0000-0000-000000000001',
+          },
+        ],
+      })
     return new Response(await readFile('public/demo/0.webp'))
   })
-  assert.ok(await artwork('Volna', 'Amber', new AbortController().signal))
+  assert.ok(await artwork('Volna', 'Amber', new AbortController().signal, 'global'))
   assert.deepEqual(seen, [
     'itunes.apple.com',
     'api.deezer.com',

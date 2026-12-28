@@ -1,3 +1,4 @@
+import { codecTag, codecList } from './quality'
 import { useState } from 'react'
 import { Download, CircleCheck, Heart, Library, Play, Disc3, Music2, Layers3 } from 'lucide-react'
 import { emptyCover, type Release, type Album, type Track } from './catalog'
@@ -95,10 +96,10 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
         </div>
         <small className="truncate">
           {t
-            ? a?.name + ' · ' + t.codec
+            ? a?.name + ' · ' + codecTag(t.codec)
             : a
-              ? a.tracks.length + ' тр. · ' + a.tracks[0].codec
-              : r.tracker + ' · ' + (r.codec || 'Аудио')}
+              ? a.tracks.length + ' тр. · ' + codecTag(a.tracks[0].codec)
+              : r.tracker + ' · ' + (r.codec ? codecList(r.codec) : 'Аудио')}
         </small>
       </div>
     </article>

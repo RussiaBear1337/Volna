@@ -1,107 +1,248 @@
 import { native, request } from './http'
+import { cleanTerm, comparable, matchTracks, stripArtist, type Recording } from './names'
+import type { Album } from './catalog'
+import type { Region } from './publicSearch'
+export { cleanTerm } from './names'
 
-export function cleanTerm(value: string) {
-  const original = value
-    .replaceAll('_', ' ')
-    .replace(/\[[^\]]*]|\([^)]*\)|\{[^}]*}/g, ' ')
-    .trim()
-  return (
-    original
-      .replace(/^\s*(?:\d{1,3}[\s.)_-]+|(?:19|20)\d{2}\s*[-–—. ]+)+/, '')
-      .replace(/\b(?:19|20)\d{2}\b/g, ' ')
-      .replace(
-        /(?:^|[\s,./–—-])(?:web(?:-dl)?|cd[ -]?rip|vinyl[ -]?rip|flac|mp3|alac|wav|lossless|tracks|потреково|(?:16|24|32)[-/ ]|\d{2,4}\s*k(?:hz|bps)).*$/i,
-        ' ',
-      )
-      .replace(/^[\s.\-–—]+|[\s.\-–—]+$/g, '')
-      .replace(/\s+/g, ' ') || original
-  )
+type Identity = { artist: string; name: string }
+export type Metadata = Identity & { year?: string; cover?: string; itunes?: number; mbid?: string }
+type Match = Omit<Metadata, 'cover'> & { url?: string }
+type Apple = {
+  artistName: string
+  collectionName: string
+  collectionId: number
+  releaseDate?: string
+  artworkUrl100?: string
+  trackName?: string
+  trackNumber?: number
+  discNumber?: number
+}
+type Credit = { name?: string; artist?: { name: string }; joinphrase?: string }
+type MB = {
+  title: string
+  id: string
+  date?: string
+  'artist-credit'?: Credit[]
+  'cover-art-archive'?: { front?: boolean }
+  media?: { position: number; tracks: { position: number; title: string }[] }[]
+}
+const apple = 'https://itunes.apple.com/'
+const brainz = 'https://musicbrainz.org/ws/2/'
+const mbHeaders: Record<string, string> = native
+  ? { 'User-Agent': 'Volna/1.3 (https://github.com/RussiaBear1337/Volna)' }
+  : {}
+const maxEntries = 56
+const cache = new Map<string, Metadata>()
+const tracks = new Map<string, Recording[]>()
+const inFlight = new WeakMap<AbortSignal, Map<string, Promise<Metadata | undefined>>>()
+const pendingTracks = new WeakMap<AbortSignal, Map<string, Promise<Recording[]>>>()
+function remember<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.size >= maxEntries) map.delete(map.keys().next().value!)
+  map.set(key, value)
 }
 
-const cache = new Map<string, string>()
-let nextBrainz = 0
-async function brainz(artist: string, album: string, signal: AbortSignal) {
-  const wait = Math.max(Date.now(), nextBrainz)
-  nextBrainz = wait + 1100
-  if (wait > Date.now()) await new Promise((resolve) => setTimeout(resolve, wait - Date.now()))
-  signal.throwIfAborted()
-  const query = [
-    'release:"' + album.replaceAll('"', '') + '"',
-    artist && 'artist:"' + artist.replaceAll('"', '') + '"',
-  ]
-    .filter(Boolean)
-    .join(' AND ')
-  const headers: Record<string, string> = {}
-  if (native) headers['User-Agent'] = 'Volna/1.2 (https://github.com/RussiaBear1337/Volna)'
-  const result = await request<{ releases: { id: string; 'cover-art-archive'?: { front: boolean } }[] }>(
-    'https://musicbrainz.org/ws/2/release/?fmt=json&limit=5&query=' + encodeURIComponent(query),
+function clean(artist: string, name: string) {
+  const who = artist.trim()
+  return { artist: who, name: stripArtist(cleanTerm(name), who) }
+}
+const year = (date?: string) => date?.match(/^(?:19|20)\d{2}/)?.[0]
+const term = (id: Identity) => encodeURIComponent([id.artist, id.name].filter(Boolean).join(' '))
+export function matches(id: Identity, artist: string, name: string) {
+  if (!artist || !name || !comparable(id.name)) return false
+  if (!id.artist) return comparable(id.name) === comparable(artist + ' ' + name)
+  return comparable(id.artist) === comparable(artist) && comparable(id.name) === comparable(name)
+}
+const fullArt = (url?: string) => url?.replace('100x100bb', '600x600bb')
+async function itunes(id: Identity, signal: AbortSignal, song?: string) {
+  const q = song ? { artist: id.artist, name: song } : id
+  const result = await request<{ results: Apple[] }>(
+    apple + 'search?entity=' + (song ? 'song' : 'album') + '&media=music&limit=18&term=' + term(q),
     signal,
-    headers,
+    {},
     undefined,
     false,
-    5000,
+    3500,
   )
-  const id = (result.releases.find((r) => r['cover-art-archive']?.front) ?? result.releases[0])?.id
-  if (id && /^[a-f\d-]{36}$/i.test(id)) return 'https://coverartarchive.org/release/' + id + '/front-500'
+  const row = result.results.find(
+    (r) =>
+      matches(id, r.artistName, r.collectionName) &&
+      (!song || comparable(r.trackName || '') === comparable(song)),
+  )
+  if (row)
+    return {
+      name: row.collectionName,
+      artist: row.artistName,
+      year: year(row.releaseDate),
+      itunes: row.collectionId,
+      url: fullArt(row.artworkUrl100),
+    }
 }
-export async function artwork(rawArtist: string, rawName: string, signal: AbortSignal) {
-  const artist = cleanTerm(rawArtist)
-  let name = cleanTerm(rawName)
-  if (artist && name.toLowerCase().startsWith(artist.toLowerCase() + ' - '))
-    name = name.slice(artist.length + 3)
-  const term = [artist, name].filter(Boolean).join(' ')
-  if (!term) return
-  const key = term.toLowerCase()
-  if (cache.has(key)) return cache.get(key)
-  const q = encodeURIComponent(term)
-  const providers = [
-    async () => {
-      const rows = await request<{ results: { artworkUrl100?: string; collectionName?: string }[] }>(
-        'https://itunes.apple.com/search?entity=album&media=music&limit=6&term=' + q,
-        signal,
-        {},
-        undefined,
-        false,
-        4500,
-      )
-      const row =
-        rows.results.find((r) => r.collectionName?.toLowerCase() === name.toLowerCase()) ?? rows.results[0]
-      return row?.artworkUrl100?.replace('100x100bb', '600x600bb')
-    },
-    async () => {
-      const res = await request<{ data: { cover_big?: string; title?: string }[] }>(
-        'https://api.deezer.com/search/album?limit=5&q=' + q,
-        signal,
-        {},
-        undefined,
-        false,
-        4500,
-      )
-      return (res.data.find((r) => r.title?.toLowerCase() === name.toLowerCase()) ?? res.data[0])?.cover_big
-    },
-    () => brainz(artist, name, signal),
-  ]
-  for (const provider of providers) {
+async function deezer(id: Identity, signal: AbortSignal) {
+  type Item = { title: string; artist?: { name: string }; cover_big?: string; release_date?: string }
+  const result = await request<{ data: Item[] }>(
+    'https://api.deezer.com/search/album?limit=12&q=' + term(id),
+    signal,
+    {},
+    undefined,
+    false,
+    3200,
+  )
+  const row = result.data.find((r) => matches(id, r.artist?.name || '', r.title))
+  if (row)
+    return { artist: row.artist!.name, name: row.title, year: year(row.release_date), url: row.cover_big }
+}
+
+let nextBrainz = 0
+async function mbRequest<T>(path: string, signal: AbortSignal) {
+  // Reserve only when sending. A cancelled search cannot leave a long queue of reservations.
+  while (Date.now() < nextBrainz) {
+    signal.throwIfAborted()
+    await new Promise((resolve) => setTimeout(resolve, nextBrainz - Date.now()))
+  }
+  signal.throwIfAborted()
+  nextBrainz = Date.now() + 1050
+  return request<T>(brainz + path, signal, mbHeaders, undefined, false, 4000)
+}
+const credit = (r: MB) =>
+  r['artist-credit']?.map((c) => (c.name || c.artist?.name || '') + (c.joinphrase || '')).join('') || ''
+async function musicBrainz(id: Identity, signal: AbortSignal) {
+  const query = id.artist
+    ? 'release:"' + id.name.replace(/["\\]/g, '') + '" AND artist:"' + id.artist.replace(/["\\]/g, '') + '"'
+    : id.name
+  const data = await mbRequest<{ releases: MB[] }>(
+    'release/?fmt=json&limit=15&query=' + encodeURIComponent(query),
+    signal,
+  )
+  const rows = data.releases
+    .filter((r) => matches(id, credit(r), r.title) && /^[\da-f-]{36}$/i.test(r.id))
+    .sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'))
+  const row = rows.find((r) => r['cover-art-archive']?.front) ?? rows[0]
+  if (row)
+    return {
+      artist: credit(row),
+      name: row.title,
+      year: year(rows[0].date),
+      mbid: row.id,
+      url: 'https://coverartarchive.org/release/' + row.id + '/front-1200',
+    }
+}
+async function image(url: string | undefined, signal: AbortSignal) {
+  if (!url || !/^https:\/\/(?:[a-z\d.-]+\.(?:mzstatic\.com|dzcdn\.net)|coverartarchive\.org)\//i.test(url))
+    return
+  const data = await request<string>(url, signal, {}, undefined, true, 5000)
+  if (!data || data.length > 6000000 || !/^(?:\/9j\/|iVBOR|UklGR)/.test(data)) return
+  const type = data.startsWith('/9j/') ? 'jpeg' : data.startsWith('iVBOR') ? 'png' : 'webp'
+  return 'data:image/' + type + ';base64,' + data
+}
+
+async function resolve(id: Identity, region: Region, signal: AbortSignal) {
+  if (!id.name || /^(?:discography|дискография)$/i.test(id.name)) return
+  const sources: ((id: Identity, signal: AbortSignal) => Promise<Match | undefined>)[] = [itunes]
+  if (region === 'global') sources.push(deezer)
+  sources.push(musicBrainz)
+  let result: Metadata | undefined
+  for (const provider of sources) {
     signal.throwIfAborted()
     try {
-      const url = await provider()
-      if (
-        !url ||
-        !/^https:\/\/(?:[a-z\d.-]+\.(?:mzstatic\.com|dzcdn\.net)|coverartarchive\.org)\//i.test(url)
-      )
-        continue
-      const data = await request<string>(url, signal, {}, undefined, true, 6000)
-      if (!data || data.length > 6000000 || !/^(?:\/9j\/|iVBOR|UklGR)/.test(data)) continue
-      const src =
-        'data:image/' +
-        (data.startsWith('/9j/') ? 'jpeg' : data.startsWith('iVBOR') ? 'png' : 'webp') +
-        ';base64,' +
-        data
-      if (cache.size >= 64) cache.delete(cache.keys().next().value!)
-      cache.set(key, src)
-      return src
+      const match = await provider(id, signal)
+      if (!match) continue
+      const { url, ...data } = match
+      result = { ...data, ...result, year: result?.year ?? data.year }
+      result.cover = await image(url, signal)
+      if (result.cover) break
     } catch {
       signal.throwIfAborted()
     }
   }
+  return result
+}
+
+export function identify(artist: string, name: string, signal: AbortSignal, region: Region = 'ru') {
+  const id = clean(artist, name)
+  const key = [region, comparable(id.artist), comparable(id.name)].join(':')
+  const known = cache.get(key)
+  if (known) return Promise.resolve(known)
+  let requests = inFlight.get(signal)
+  if (!requests) {
+    requests = new Map()
+    inFlight.set(signal, requests)
+  }
+  const pending = requests.get(key)
+  if (pending) return pending
+  const task = resolve(id, region, signal).then((meta) => {
+    signal.throwIfAborted()
+    if (meta?.cover) remember(cache, key, meta)
+    return meta
+  })
+  requests.set(key, task)
+  return task
+}
+export async function artwork(artist: string, name: string, signal: AbortSignal, region: Region = 'ru') {
+  return (await identify(artist, name, signal, region))?.cover
+}
+
+async function officialTracks(meta: Metadata, signal: AbortSignal) {
+  if (meta.itunes) {
+    try {
+      const data = await request<{ results: Apple[] }>(
+        apple + 'lookup?id=' + meta.itunes + '&entity=song&limit=200',
+        signal,
+        {},
+        undefined,
+        false,
+        4000,
+      )
+      const songs = data.results.flatMap((r) =>
+        r.collectionId === meta.itunes && r.trackName && r.trackNumber
+          ? [{ name: r.trackName, number: r.trackNumber, disc: r.discNumber || 1 }]
+          : [],
+      )
+      if (songs.length) return songs
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
+  const mbid = meta.mbid ?? (await musicBrainz(meta, signal))?.mbid
+  if (!mbid) return []
+  const album = await mbRequest<MB>('release/' + mbid + '?inc=recordings+artist-credits&fmt=json', signal)
+  if (album.id !== mbid || !matches(meta, credit(album), album.title)) return []
+  return (
+    album.media?.flatMap((d) =>
+      d.tracks.map((t) => ({ name: t.title, number: t.position, disc: d.position })),
+    ) ?? []
+  )
+}
+
+export function labels({ artist, name, year, cover }: Metadata) {
+  return { artist, name, year, ...(cover && { cover }) }
+}
+export async function enrichAlbum(album: Album, signal: AbortSignal, region: Region, update: () => void) {
+  const id = clean(album.artist, album.name)
+  let meta = await identify(id.artist, id.name, signal, region)
+  if (!meta?.itunes && !meta?.mbid && id.artist && album.tracks.length) {
+    // Song search can find releases omitted from the album search. Require the same collection.
+    const match = await itunes(id, signal, album.tracks[0].name).catch(() => undefined)
+    if (match)
+      meta = { ...match, cover: meta?.cover ?? (await image(match.url, signal).catch(() => undefined)) }
+  }
+  signal.throwIfAborted()
+  if (!meta) return
+  Object.assign(album, labels(meta))
+  update()
+  const key = [meta.itunes, meta.mbid, comparable(meta.artist), comparable(meta.name)].join(':')
+  let list = tracks.get(key)
+  if (!list) {
+    let requests = pendingTracks.get(signal)
+    if (!requests) {
+      requests = new Map()
+      pendingTracks.set(signal, requests)
+    }
+    const task = requests.get(key) ?? officialTracks(meta, signal)
+    requests.set(key, task)
+    list = await task
+    signal.throwIfAborted()
+    if (list.length) remember(tracks, key, list)
+  }
+  matchTracks(album.tracks, list, album.disc)
+  update()
 }

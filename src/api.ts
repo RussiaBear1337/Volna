@@ -1,5 +1,5 @@
 import { native, request } from './http'
-import { publicSearch } from './publicSearch'
+import { publicSearch, canonicalHash, searchTimeout, type Region } from './publicSearch'
 export { native } from './http'
 import { service } from './bridge'
 import {
@@ -14,6 +14,8 @@ import {
 } from './catalog'
 
 export interface Config {
+  region: Region
+  proxy: string
   demo: boolean
   provider: 'auto' | 'Jackett' | 'Prowlarr'
   indexer: string
@@ -21,6 +23,8 @@ export interface Config {
   key: string
 }
 export const initial: Config = {
+  region: 'ru',
+  proxy: '',
   demo: false,
   provider: 'auto',
   indexer: '',
@@ -29,6 +33,8 @@ export const initial: Config = {
 }
 export function restoreConfig(config: Config): Config {
   const values = { ...initial, ...config }
+  if (values.region !== 'global') values.region = 'ru'
+  if (typeof values.proxy !== 'string') values.proxy = ''
   if (!values.torr?.trim()) values.torr = initial.torr
   if (!values.key?.trim() || !values.indexer?.trim() || !['Jackett', 'Prowlarr'].includes(values.provider))
     values.provider = 'auto'
@@ -128,20 +134,32 @@ async function findCandidates(
   signal: AbortSignal,
   publish: (hits: Candidate[]) => void,
 ) {
-  if (config.provider === 'auto') return publicSearch(query, signal, publish)
-  const { url, headers } = searchParams(config, query)
-  const data = await request<Hit[] | { Results: Hit[] }>(url, signal, headers)
-  const rows = Array.isArray(data) ? data : data.Results
-  if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
-  const candidates = rows
-    .map((r) => candidate(r, config))
-    .filter((h): h is Candidate => !!h)
-    .sort((a, b) => b.seeds - a.seeds)
-  return { candidates, unavailable: [] as string[] }
+  const extra =
+    config.provider === 'auto'
+      ? undefined
+      : {
+          name: config.provider,
+          privateResult: (row: Hit) => candidate(row, config),
+          async read() {
+            const { url, headers } = searchParams(config, query)
+            const data = await request<Hit[] | { Results: Hit[] }>(
+              url,
+              signal,
+              headers,
+              undefined,
+              false,
+              searchTimeout,
+            )
+            const rows = Array.isArray(data) ? data : data.Results
+            if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
+            return rows
+          },
+        }
+  return publicSearch(query, signal, publish, { region: config.region, proxy: config.proxy, extra })
 }
 
 export function preview(hit: Candidate): Release {
-  const hash = hit.link.match(/btih:([a-f0-9]{40}|[a-z2-7]{32})(?:&|$)/i)?.[1]
+  const hash = hit.hash || canonicalHash(hit.link)
   return {
     ...hit,
     id: hash?.toLowerCase() || JSON.stringify([hit.tracker, hit.title, hit.size]),

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { native, probe, search, resolveRelease, type Config } from './api'
-import { artwork } from './art'
+import { identify, labels, enrichAlbum, type Metadata } from './art'
 import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
 import { demo } from './demo'
@@ -10,6 +10,7 @@ export function useLibrary(config: Config, query: string, refresh: number) {
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(!config.demo)
   const [failure, setFailure] = useState(false)
+  const enqueue = useRef<(row: Release) => void>(() => {})
   const hidden = useRef(new Set<string>())
   useEffect(() => {
     if (native && !config.demo && /^http:\/\/(?:127\.0\.0\.1|localhost):8090\/?$/.test(config.torr))
@@ -25,7 +26,7 @@ export function useLibrary(config: Config, query: string, refresh: number) {
     if (config.demo) return
     const queue: Release[] = []
     const queued = new Set<string>()
-    const covers = new Map<string, string>()
+    const metadata = new Map<string, Metadata>()
     let active = 0
     async function loadCovers() {
       if (active >= 4) return
@@ -33,10 +34,12 @@ export function useLibrary(config: Config, query: string, refresh: number) {
       try {
         while (queue.length && !signal.aborted) {
           const card = queue.shift()!
-          const cover = await artwork(card.artist, card.name, signal)
-          if (!cover || signal.aborted) continue
-          covers.set(card.id, cover)
-          set((list) => list.map((r) => (r.id === card.id ? { ...r, cover } : r)))
+          const info = await identify(card.artist, card.name, signal, config.region)
+          if (!info || signal.aborted) continue
+          metadata.set(card.title, info)
+          set((list) =>
+            list.map((r) => (r.title === card.title && !r.albums.length ? { ...r, ...labels(info) } : r)),
+          )
         }
       } catch {
         /* a new query cancels the artwork queue */
@@ -44,29 +47,34 @@ export function useLibrary(config: Config, query: string, refresh: number) {
         active--
       }
     }
+    enqueue.current = (row) => {
+      if (signal.aborted || queued.has(row.title) || row.albums.length || row.demo) return
+      queued.add(row.title)
+      queue.push(row)
+      void loadCovers()
+    }
     void search(config, query, signal, (rows) => {
       if (signal.aborted) return
       const visible = rows.filter((r) => !hidden.current.has(r.id))
-      set(visible.map((r) => ({ ...r, cover: covers.get(r.id) })))
-      for (const row of visible)
-        if (!queued.has(row.id)) {
-          queued.add(row.id)
-          queue.push(row)
-        }
-      for (let i = 0; i < 4; i++) void loadCovers()
+      set((previous) => {
+        const opened = new Map(previous.filter((r) => r.albums.length).map((r) => [r.id, r]))
+        return visible.map((r) => {
+          const checked = opened.get(r.id)
+          const meta = metadata.get(r.title)
+          if (checked) return { ...checked, seeds: r.seeds, peers: r.peers }
+          return meta ? { ...r, ...labels(meta) } : r
+        })
+      })
       if (visible.length) setLoading(false)
     })
-      .then(({ unavailable }) => {
-        if (!signal.aborted && unavailable.length) setMessage('Нет связи с ' + unavailable.join(', ') + '.')
+      .then(({ unavailable, items }) => {
+        if (!signal.aborted && unavailable.length && !items.length)
+          setMessage('Не ответили: ' + unavailable.join(', ') + '.')
       })
       .catch(() => {
         if (signal.aborted) return
         setFailure(true)
-        setMessage(
-          config.provider === 'auto'
-            ? 'Нет связи с APIBay и Torrents CSV. Проверьте подключение к сети.'
-            : config.provider + ' недоступен. Проверьте адрес и ключ API.',
-        )
+        setMessage('Каталоги недоступны. Проверьте подключение и сетевой профиль.')
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false)
@@ -84,16 +92,17 @@ export function useLibrary(config: Config, query: string, refresh: number) {
       ),
     )
   }
-  return { results: config.demo ? demo : results, loading, message, failure, hide, update }
+  return { enqueue, results: config.demo ? demo : results, loading, message, failure, hide, update }
 }
 
 export type Selection = { card: Release; album?: string; track?: string; offline?: boolean; quick?: boolean }
 export function useDetail(
   selection: Selection | undefined,
-  base: string,
+  config: Config,
   index: number | undefined,
   library: ReturnType<typeof useLibrary>,
 ): { error?: string; removed?: boolean; release?: Release } {
+  const base = config.torr
   const [state, set] = useState<{
     selection: Selection
     release?: Release
@@ -131,12 +140,25 @@ export function useDetail(
         const current = items.findIndex((i) => i.album === albums[focus.current ?? 0])
         return items.splice(Math.max(0, current), 1)[0]
       }
-      const art = albums.filter((a) => !a.cover).map((album) => ({ album }))
+      const art = albums.map((album) => ({ album }))
       async function covers() {
         while (art.length && !signal.aborted) {
           const { album } = order(art)
-          album.cover = await artwork(album.artist, album.name, signal)
-          if (album.cover) publish()
+          try {
+            await enrichAlbum(album, signal, config.region, () => {
+              if (!release || signal.aborted) return
+              if (albums.length === 1) {
+                release.name = album.name
+                release.artist = album.artist
+                release.cover = album.cover
+                release.year = album.year
+                attachOrigin(release)
+              }
+              publish()
+            })
+          } catch {
+            signal.throwIfAborted()
+          }
         }
       }
       const all = albums.flatMap((a) => a.tracks)
@@ -173,7 +195,7 @@ export function useDetail(
         })
     })
     return () => controller.abort()
-  }, [selection, base])
+  }, [selection, base, config.region])
   if (!selection) return {}
   if (selection.card.demo || selection.offline) return { release: selection.card }
   return state?.selection === selection ? state : {}

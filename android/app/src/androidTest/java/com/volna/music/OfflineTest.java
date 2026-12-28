@@ -36,6 +36,13 @@ public class OfflineTest {
         }
     }
 
+    @Test public void shortCodecLabels() {
+        assertEquals("FLAC", AudioService.codecTag("FLAC (Free Lossless Audio Codec)"));
+        assertEquals("ALAC", AudioService.codecTag("Apple Lossless Audio Codec"));
+        assertEquals("MP3", AudioService.codecTag("MPEG Audio Layer III (mpga)"));
+        assertEquals("", AudioService.codecTag("Unknown verbose audio format"));
+    }
+
     @Test public void saveLike() throws Exception {
         try (ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)) {
             waitForPage(app,"document.querySelector('nav')");

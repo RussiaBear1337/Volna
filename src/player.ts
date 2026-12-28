@@ -1,7 +1,7 @@
 import { service, type Status, type Action } from './bridge'
 import { useEffect, useRef, useState } from 'react'
 import { native } from './api'
-import { type Album, type Quality } from './catalog'
+import { type Album, type Quality, type Release } from './catalog'
 import { demo } from './demo'
 
 const idle: Status = { index: 0, playing: false, loading: false, position: 0, error: '', token: '' }
@@ -196,12 +196,18 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
     if (!native && 'mediaSession' in navigator)
       navigator.mediaSession.playbackState = status.playing ? 'playing' : 'paused'
   }, [status.playing])
+  function refreshMetadata(r: Release) {
+    if (album?.origin?.id !== r.id || !track) return
+    const newer = r.albums.find((a) => a.tracks[0].url === album.tracks[0].url)
+    if (!newer) return
+    set((old) => (old.album === album ? { ...old, album: localize(newer) } : old))
+  }
   const same = (a: Album, i: number) =>
     a.name === album?.name &&
     a.artist === album.artist &&
     a.tracks[i]?.url === track?.url &&
     status.index === i
   const toggle = () => command(status.playing || status.loading ? 'pause' : 'play')
-  return { ...status, album, track, duration, volume, info, start, command, same, toggle }
+  return { ...status, refreshMetadata, album, track, duration, volume, info, start, command, same, toggle }
 }
 export type Player = ReturnType<typeof usePlayer>

@@ -1,5 +1,5 @@
 import ColorThief from 'colorthief/dist/color-thief.mjs'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react'
 
 type Palette = { accent: string; shade: string; glow: string; mist: string }
 const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212', mist: '#121212' }
@@ -37,7 +37,10 @@ export function palette(img: HTMLImageElement) {
     mist: rgb(third.map((v) => 8 + v * 0.27)),
   }
 }
+export const DynamicContext = createContext(true)
 export function useColors(src?: string) {
+  const dynamic = useContext(DynamicContext)
+  if (!dynamic) src = undefined
   const [value, set] = useState(cache.get(src || '') || idle)
   useEffect(() => {
     if (!src) {

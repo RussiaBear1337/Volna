@@ -26,7 +26,8 @@ import { albumId, trackId, CollectionContext, useCollection } from './collection
 import { CollectionView } from './CollectionView'
 import { emptyCover } from './catalog'
 import { usePlayer } from './player'
-import { useColors } from './theme'
+import { useAppearance } from './Appearance'
+import { DynamicContext, useColors } from './theme'
 import { Card, Detail, Settings } from './Browse'
 import { FullPlayer, MiniPlayer } from './Playback'
 import '@fontsource-variable/manrope'
@@ -77,14 +78,7 @@ function Volna() {
     return () => window.clearTimeout(id)
   }, [sheet])
   useEffect(() => {
-    if (
-      page !== 'search' ||
-      config.demo ||
-      config.provider !== 'auto' ||
-      id ||
-      query.trim() === submitted ||
-      query.trim().length < 2
-    )
+    if (page !== 'search' || config.demo || id || query.trim() === submitted || query.trim().length < 2)
       return
     const idTimer = window.setTimeout(() => submit(query.trim()), 320)
     return () => window.clearTimeout(idTimer)
@@ -93,7 +87,7 @@ function Volna() {
   const scroll = useRef(0)
   const player = usePlayer(config.demo, collection.localize)
   const library = useLibrary(config, submitted, refresh)
-  const selected = useDetail(selection, config.torr, index, library)
+  const selected = useDetail(selection, config, index, library)
   const detail = selected.release
   const album =
     detail &&
@@ -107,7 +101,9 @@ function Volna() {
   const cover = full
     ? player.album?.cover
     : album?.cover || detail?.albums[0]?.cover || selection?.card.cover || player.album?.cover
-  const colors = useColors(cover)
+  const appearance = useAppearance()
+  const { mode, surface, layout } = appearance.values
+  const colors = useColors(mode === 'dynamic' ? cover : undefined)
   const items = useMemo(
     () => select(library.results, filter, config.demo ? query : ''),
     [library.results, filter, config.demo, query],
@@ -116,6 +112,7 @@ function Volna() {
   useEffect(() => {
     if (!detail || !selection) return
     collection.remember(detail)
+    player.refreshMetadata(detail)
     if (!selection.quick || quickStarted.current === selection) return
     quickStarted.current = selection
     const a = album || detail.albums[0]
@@ -201,317 +198,331 @@ function Volna() {
     { label: 'Настройки', icon: Gear, click: () => navigate('settings'), active: page === 'settings' },
   ]
   return (
-    <CollectionContext.Provider value={collection}>
-      <div
-        className={'app ' + (player.album ? 'with-player ' : '') + (isSearch ? 'searching' : '')}
-        style={colors}
-        onPointerDownCapture={touchFeedback}
-        data-themed={!!cover}
-        data-sheet={full}
-      >
-        <div className="backdrop" />
-        <div className="surface" inert={full}>
-          <header className="top">
-            <div className="wrap">
-              <button className="brand" onClick={() => navigate('home')}>
-                <Logo />
-                Volna
-              </button>
-              <form
-                className="search"
-                role="search"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  navigate('search')
-                  submit(query.trim())
-                  if (query.trim() === submitted) reload((n) => n + 1)
-                  requestAnimationFrame(() => input.current?.blur())
-                }}
-              >
-                <button type="submit" aria-label="Искать">
-                  <Search size={20} />
+    <DynamicContext.Provider value={mode === 'dynamic'}>
+      <CollectionContext.Provider value={collection}>
+        <div
+          className={'app ' + (player.album ? 'with-player ' : '') + (isSearch ? 'searching' : '')}
+          style={{ ...colors, ...appearance.style }}
+          data-mode={mode}
+          data-surface={surface}
+          data-layout={layout}
+          onPointerDownCapture={touchFeedback}
+          data-themed={!!cover && mode === 'dynamic'}
+          data-sheet={full}
+        >
+          <div className="backdrop" />
+          <div className="surface" inert={full}>
+            <header className="top">
+              <div className="wrap">
+                <button className="brand" onClick={() => navigate('home')}>
+                  <Logo />
+                  Volna
                 </button>
-                <input
-                  ref={input}
-                  value={query}
-                  onFocus={() => {
-                    if (!isSearch || selection) {
-                      go('search')
-                      choose(undefined)
-                      pick(undefined)
-                      window.scrollTo(0, 0)
-                    }
+                <form
+                  className="search"
+                  role="search"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    navigate('search')
+                    submit(query.trim())
+                    if (query.trim() === submitted) reload((n) => n + 1)
+                    requestAnimationFrame(() => input.current?.blur())
                   }}
-                  onChange={(e) => {
-                    search(e.target.value)
-                    if (!e.target.value) submit('')
-                  }}
-                  enterKeyHint="search"
-                  aria-label="Поиск музыки"
-                  placeholder="Поиск альбомов и исполнителей"
-                />
-                {query || isSearch ? (
-                  <button type="button" aria-label="Очистить поиск" onClick={() => navigate('home')}>
-                    <X size={19} />
+                >
+                  <button type="submit" aria-label="Искать">
+                    <Search size={20} />
                   </button>
-                ) : (
-                  <kbd>/</kbd>
-                )}
-              </form>
-              <div className="tools">
-                <button className="mode" onClick={() => navigate('settings')}>
-                  <i className={library.failure ? 'bad' : ''} />
-                  {config.demo ? 'Демо-режим' : config.provider === 'auto' ? 'Авто' : config.provider}
-                </button>
-                <button
-                  className={'icon ' + (page === 'saved' ? 'on' : '')}
-                  aria-label="Открыть коллекцию"
-                  onClick={() => navigate(page === 'saved' ? 'home' : 'saved')}
-                >
-                  <Heart size={20} fill={page === 'saved' ? 'currentColor' : 'none'} />
-                </button>
-                <button
-                  className="icon mobile-search"
-                  aria-label="Открыть поиск"
-                  onClick={() => navigate('search')}
-                >
-                  <Search size={21} />
-                </button>
-              </div>
-            </div>
-          </header>
-          <main className="wrap stage" key={selection ? selection.card.id + '-' + index : page}>
-            {page === 'settings' ? (
-              <Settings
-                config={config}
-                save={(values) => {
-                  localStorage.setItem('volna.config', JSON.stringify(values))
-                  player.command('stop')
-                  configure(values)
-                  change(defaults)
-                  navigate('home')
-                }}
-              />
-            ) : detail ? (
-              <Detail
-                p={player}
-                r={detail}
-                album={album}
-                back={back}
-                pick={(i) => {
-                  albumScroll.current = window.scrollY
-                  albumTransition(discArt(i), detailArt, () => pick(i))
-                }}
-              />
-            ) : selection ? (
-              <section className="detail resolving">
-                <button className="return" onClick={back}>
-                  <ArrowLeft size={18} />
-                  Назад
-                </button>
-                <div className="album-info">
-                  <img src={selection.card.cover || emptyCover} alt="" />
-                  <div>
-                    <h1>{selection.card.name}</h1>
-                    <p>{selection.card.artist}</p>
-                  </div>
-                </div>
-                {selected.error ? (
-                  <div className="resolution-error">
-                    <p role="alert">{selected.error}</p>
-                    {!selected.removed && (
-                      <button className="primary" onClick={() => choose({ ...selection })}>
-                        Повторить
-                      </button>
-                    )}
-                    <button className="pill" onClick={selected.removed ? back : () => navigate('settings')}>
-                      {selected.removed ? 'Назад' : 'Настройки'}
+                  <input
+                    ref={input}
+                    value={query}
+                    onFocus={() => {
+                      if (!isSearch || selection) {
+                        go('search')
+                        choose(undefined)
+                        pick(undefined)
+                        window.scrollTo(0, 0)
+                      }
+                    }}
+                    onChange={(e) => {
+                      search(e.target.value)
+                      if (!e.target.value) submit('')
+                    }}
+                    enterKeyHint="search"
+                    aria-label="Поиск музыки"
+                    placeholder="Поиск альбомов и исполнителей"
+                  />
+                  {query || isSearch ? (
+                    <button type="button" aria-label="Очистить поиск" onClick={() => navigate('home')}>
+                      <X size={19} />
                     </button>
-                  </div>
-                ) : (
-                  <div className="notice" role="status">
-                    <LoaderCircle className="animate-spin" size={18} />
-                    Проверяем файлы в TorrServe…
-                  </div>
-                )}
-              </section>
-            ) : page === 'saved' ? (
-              <CollectionView open={open} browse={() => navigate('search')} />
-            ) : (
-              <>
-                <div className="heading">
-                  <h1>
-                    {isSearch ? 'Поиск' : 'Новые раздачи'} <small>{items.length}</small>
-                  </h1>
-                  <div className="tools sorting">
-                    {menu && <button className="outside" aria-label="Закрыть" onClick={() => popup(null)} />}
-                    <div className="relative">
-                      <button
-                        className={'pill ' + (menu === 'sort' ? 'selected' : '')}
-                        aria-expanded={menu === 'sort'}
-                        onClick={() => popup(menu === 'sort' ? null : 'sort')}
-                      >
-                        <ArrowDownWideNarrow size={18} />
-                        {filter.sort}
-                        <ChevronDown size={15} />
-                      </button>
-                      {menu === 'sort' && (
-                        <div className="menu sort-menu">
-                          {sorts.map((sort) => (
-                            <button
-                              key={sort}
-                              className={filter.sort === sort ? 'on' : ''}
-                              onClick={() => {
-                                change({ ...filter, sort })
-                                popup(null)
-                              }}
-                            >
-                              {sort}
-                              {filter.sort === sort && <Check size={17} />}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                  ) : (
+                    <kbd>/</kbd>
+                  )}
+                </form>
+                <div className="tools">
+                  <button className="mode" onClick={() => navigate('settings')}>
+                    <i className={library.failure ? 'bad' : ''} />
+                    {config.demo ? 'Демо-режим' : config.provider === 'auto' ? 'Авто' : config.provider}
+                  </button>
+                  <button
+                    className={'icon ' + (page === 'saved' ? 'on' : '')}
+                    aria-label="Открыть коллекцию"
+                    onClick={() => navigate(page === 'saved' ? 'home' : 'saved')}
+                  >
+                    <Heart size={20} fill={page === 'saved' ? 'currentColor' : 'none'} />
+                  </button>
+                  <button
+                    className="icon mobile-search"
+                    aria-label="Открыть поиск"
+                    onClick={() => navigate('search')}
+                  >
+                    <Search size={21} />
+                  </button>
+                </div>
+              </div>
+            </header>
+            <main className="wrap stage" key={selection ? selection.card.id + '-' + index : page}>
+              {page === 'settings' ? (
+                <Settings
+                  config={config}
+                  appearance={appearance}
+                  save={(values) => {
+                    localStorage.setItem('volna.config', JSON.stringify(values))
+                    if (config.demo !== values.demo || config.torr !== values.torr) player.command('stop')
+                    if (JSON.stringify(values) !== JSON.stringify(config)) configure(values)
+                    change(defaults)
+                    navigate('home')
+                  }}
+                />
+              ) : detail ? (
+                <Detail
+                  p={player}
+                  r={detail}
+                  album={album}
+                  back={back}
+                  pick={(i) => {
+                    albumScroll.current = window.scrollY
+                    albumTransition(discArt(i), detailArt, () => pick(i))
+                  }}
+                />
+              ) : selection ? (
+                <section className="detail resolving">
+                  <button className="return" onClick={back}>
+                    <ArrowLeft size={18} />
+                    Назад
+                  </button>
+                  <div className="album-info">
+                    <img src={selection.card.cover || emptyCover} alt="" />
+                    <div>
+                      <h1>{selection.card.name}</h1>
+                      <p>{selection.card.artist}</p>
                     </div>
-                    <div className="relative">
-                      <button
-                        className={'pill filter ' + (menu === 'filter' || count ? 'selected' : '')}
-                        aria-label="Фильтры"
-                        aria-expanded={menu === 'filter'}
-                        onClick={() => popup(menu === 'filter' ? null : 'filter')}
-                      >
-                        <SlidersHorizontal size={17} />
-                        <span>Фильтры</span>
-                        {count > 0 && <b>{count}</b>}
+                  </div>
+                  {selected.error ? (
+                    <div className="resolution-error">
+                      <p role="alert">{selected.error}</p>
+                      {!selected.removed && (
+                        <button className="primary" onClick={() => choose({ ...selection })}>
+                          Повторить
+                        </button>
+                      )}
+                      <button className="pill" onClick={selected.removed ? back : () => navigate('settings')}>
+                        {selected.removed ? 'Назад' : 'Настройки'}
                       </button>
-                      {menu === 'filter' && (
-                        <div className="menu filters">
-                          <button
-                            className="mode-toggle"
-                            role="switch"
-                            aria-checked={filter.lossless}
-                            onClick={() =>
-                              change({
-                                ...filter,
-                                lossless: !filter.lossless,
-                                codec: lossless.includes(filter.codec) ? filter.codec : '',
-                              })
-                            }
-                          >
-                            Только Lossless
-                            <span className="switch" />
-                          </button>
-                          <p>Формат</p>
-                          <div className="choices flex-wrap">
-                            {['', ...(filter.lossless ? lossless : formats)].map((codec) => (
+                    </div>
+                  ) : (
+                    <div className="notice" role="status">
+                      <LoaderCircle className="animate-spin" size={18} />
+                      Проверяем файлы в TorrServe…
+                    </div>
+                  )}
+                </section>
+              ) : page === 'saved' ? (
+                <CollectionView open={open} browse={() => navigate('search')} />
+              ) : (
+                <>
+                  <div className="heading">
+                    <h1>
+                      {isSearch ? 'Поиск' : 'Новые раздачи'} <small>{items.length}</small>
+                    </h1>
+                    <div className="tools sorting">
+                      {menu && (
+                        <button className="outside" aria-label="Закрыть" onClick={() => popup(null)} />
+                      )}
+                      <div className="relative">
+                        <button
+                          className={'pill ' + (menu === 'sort' ? 'selected' : '')}
+                          aria-expanded={menu === 'sort'}
+                          onClick={() => popup(menu === 'sort' ? null : 'sort')}
+                        >
+                          <ArrowDownWideNarrow size={18} />
+                          {filter.sort}
+                          <ChevronDown size={15} />
+                        </button>
+                        {menu === 'sort' && (
+                          <div className="menu sort-menu">
+                            {sorts.map((sort) => (
                               <button
-                                className={filter.codec === codec ? 'selected' : ''}
-                                key={codec}
-                                onClick={() => change({ ...filter, codec })}
+                                key={sort}
+                                className={filter.sort === sort ? 'on' : ''}
+                                onClick={() => {
+                                  change({ ...filter, sort })
+                                  popup(null)
+                                }}
                               >
-                                {codec || 'Все'}
+                                {sort}
+                                {filter.sort === sort && <Check size={17} />}
                               </button>
                             ))}
                           </div>
-                          <div className="flex items-center justify-between mt-4">
-                            <button onClick={() => change({ ...defaults, sort: filter.sort })}>
-                              Сбросить
+                        )}
+                      </div>
+                      <div className="relative">
+                        <button
+                          className={'pill filter ' + (menu === 'filter' || count ? 'selected' : '')}
+                          aria-label="Фильтры"
+                          aria-expanded={menu === 'filter'}
+                          onClick={() => popup(menu === 'filter' ? null : 'filter')}
+                        >
+                          <SlidersHorizontal size={17} />
+                          <span>Фильтры</span>
+                          {count > 0 && <b>{count}</b>}
+                        </button>
+                        {menu === 'filter' && (
+                          <div className="menu filters">
+                            <button
+                              className="mode-toggle"
+                              role="switch"
+                              aria-checked={filter.lossless}
+                              onClick={() =>
+                                change({
+                                  ...filter,
+                                  lossless: !filter.lossless,
+                                  codec: lossless.includes(filter.codec) ? filter.codec : '',
+                                })
+                              }
+                            >
+                              Только Lossless
+                              <span className="switch" />
                             </button>
-                            <button className="primary" onClick={() => popup(null)}>
-                              Готово
-                            </button>
+                            <p>Формат</p>
+                            <div className="choices flex-wrap">
+                              {['', ...(filter.lossless ? lossless : formats)].map((codec) => (
+                                <button
+                                  className={filter.codec === codec ? 'selected' : ''}
+                                  key={codec}
+                                  onClick={() => change({ ...filter, codec })}
+                                >
+                                  {codec || 'Все'}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center justify-between mt-4">
+                              <button onClick={() => change({ ...defaults, sort: filter.sort })}>
+                                Сбросить
+                              </button>
+                              <button className="primary" onClick={() => popup(null)}>
+                                Готово
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-                {library.message && (library.loading || items.length > 0 || !library.failure) && (
-                  <div className="notice" role="status">
-                    {library.loading ? (
-                      <LoaderCircle className="animate-spin" size={18} />
-                    ) : (
-                      <button aria-label="Повторить" onClick={() => reload((v) => v + 1)}>
-                        <RefreshCw size={18} />
-                      </button>
-                    )}
-                    {library.message}
-                  </div>
-                )}
-                {library.loading && !items.length && (
-                  <div className="grid-list skeletons" aria-hidden="true">
-                    {[0, 1, 2, 3].map((n) => (
-                      <div className="skeleton" key={n} />
+                  {library.message && (library.loading || items.length > 0 || !library.failure) && (
+                    <div className="notice" role="status">
+                      {library.loading ? (
+                        <LoaderCircle className="animate-spin" size={18} />
+                      ) : (
+                        <button aria-label="Повторить" onClick={() => reload((v) => v + 1)}>
+                          <RefreshCw size={18} />
+                        </button>
+                      )}
+                      {library.message}
+                    </div>
+                  )}
+                  {library.loading && !items.length && (
+                    <div className="grid-list skeletons" aria-hidden="true">
+                      {[0, 1, 2, 3].map((n) => (
+                        <div className="skeleton" key={n} />
+                      ))}
+                    </div>
+                  )}
+                  <div className="grid-list" key={submitted + ':' + refresh}>
+                    {items.map((r) => (
+                      <Card
+                        enqueue={library.enqueue}
+                        p={player}
+                        r={r}
+                        key={r.id}
+                        open={(quick) => open({ card: r, quick })}
+                      />
                     ))}
                   </div>
-                )}
-                <div className="grid-list" key={submitted + ':' + refresh}>
-                  {items.map((r) => (
-                    <Card p={player} r={r} key={r.id} open={(quick) => open({ card: r, quick })} />
-                  ))}
-                </div>
-                {!items.length && !library.loading && library.failure && (
-                  <section className="empty unavailable" role="status">
-                    <div className="status-icon">
-                      <WifiOff size={28} />
-                    </div>
-                    <h2>Поиск временно недоступен</h2>
-                    <p>{library.message}</p>
-                    <div className="flex flex-wrap gap-3 justify-center">
-                      <button className="primary" onClick={() => reload((v) => v + 1)}>
-                        <RefreshCw size={16} />
-                        Повторить
+                  {!items.length && !library.loading && library.failure && (
+                    <section className="empty unavailable" role="status">
+                      <div className="status-icon">
+                        <WifiOff size={28} />
+                      </div>
+                      <h2>Поиск временно недоступен</h2>
+                      <p>{library.message}</p>
+                      <div className="flex flex-wrap gap-3 justify-center">
+                        <button className="primary" onClick={() => reload((v) => v + 1)}>
+                          <RefreshCw size={16} />
+                          Повторить
+                        </button>
+                        <button className="pill" onClick={() => navigate('settings')}>
+                          <Gear size={16} />
+                          Настройки
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {!items.length && !library.loading && !library.failure && (
+                    <div className="empty">
+                      <Settings2 size={30} />
+                      <h2>Нет подходящих раздач</h2>
+                      <p>Измените запрос или сбросьте фильтры.</p>
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          change(defaults)
+                          navigate('home')
+                        }}
+                      >
+                        К каталогу
                       </button>
-                      <button className="pill" onClick={() => navigate('settings')}>
-                        <Gear size={16} />
-                        Настройки
-                      </button>
                     </div>
-                  </section>
-                )}
-                {!items.length && !library.loading && !library.failure && (
-                  <div className="empty">
-                    <Settings2 size={30} />
-                    <h2>Нет подходящих раздач</h2>
-                    <p>Измените запрос или сбросьте фильтры.</p>
-                    <button
-                      className="primary"
-                      onClick={() => {
-                        change(defaults)
-                        navigate('home')
-                      }}
-                    >
-                      К каталогу
+                  )}
+                </>
+              )}
+            </main>
+            <footer>
+              {player.error && <div className="error">{player.error}</div>}
+              <div className="wrap">
+                <MiniPlayer p={player} expand={() => showSheet('open')} />
+                <nav>
+                  {nav.map(({ label, icon: Icon, click, active }) => (
+                    <button key={label} onClick={click} className={active ? 'on' : ''}>
+                      <Icon size={22} strokeWidth={active ? 2.45 : 1.9} />
+                      {label}
                     </button>
-                  </div>
-                )}
-              </>
-            )}
-          </main>
-          <footer>
-            {player.error && <div className="error">{player.error}</div>}
-            <div className="wrap">
-              <MiniPlayer p={player} expand={() => showSheet('open')} />
-              <nav>
-                {nav.map(({ label, icon: Icon, click, active }) => (
-                  <button key={label} onClick={click} className={active ? 'on' : ''}>
-                    <Icon size={22} strokeWidth={active ? 2.45 : 1.9} />
-                    {label}
-                  </button>
-                ))}
-              </nav>
-            </div>
-          </footer>
-        </div>
-        {full && <FullPlayer p={player} close={closePlayer} closing={sheet === 'closing'} />}
-        {(collection.busy || collection.message) && (
-          <div className="toast" role="status">
-            {collection.busy && <LoaderCircle className="animate-spin" size={17} />}
-            {collection.busy || collection.message}
+                  ))}
+                </nav>
+              </div>
+            </footer>
           </div>
-        )}
-      </div>
-    </CollectionContext.Provider>
+          {full && <FullPlayer p={player} close={closePlayer} closing={sheet === 'closing'} />}
+          {(collection.busy || collection.message) && (
+            <div className="toast" role="status">
+              {collection.busy && <LoaderCircle className="animate-spin" size={17} />}
+              {collection.busy || collection.message}
+            </div>
+          )}
+        </div>
+      </CollectionContext.Provider>
+    </DynamicContext.Provider>
   )
 }
 createRoot(document.getElementById('root')!).render(<Volna />)

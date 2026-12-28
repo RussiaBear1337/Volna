@@ -1,3 +1,4 @@
+import { releaseName, trackName } from './names'
 export type Quality = {
   codec: string
   bits?: number
@@ -7,9 +8,19 @@ export type Quality = {
   duration?: number
 }
 export type Track = Quality & { local?: string; name: string; url: string; bytes: number; file: string }
-export type Album = { origin?: ReleaseInfo; name: string; artist: string; cover?: string; tracks: Track[] }
+export type Album = {
+  year?: string
+  disc?: number
+  origin?: ReleaseInfo
+  name: string
+  artist: string
+  cover?: string
+  tracks: Track[]
+}
 export type ReleaseInfo = Quality & {
   id: string
+  hash?: string
+  year?: string
   title: string
   name: string
   artist: string
@@ -76,22 +87,8 @@ export function quality(label: string): Partial<Quality> {
     ...(kbps && { kbps: +kbps[1] }),
   }
 }
-function clean(s: string) {
-  return s
-    .replace(/\[[^\]]*]|\([^)]*\)/g, ' ')
-    .replace(/^(?:19|20)\d\d\s*[-. ]*/, '')
-    .replace(
-      /[\s,./_-]+(?:flac|mp3|alac|wav|dsd|web|cd-?rip|vinyl-?rip|tracks|потреково|(?:16|24|32)[-/ ]).*$/i,
-      '',
-    )
-    .replaceAll('_', ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
 export function describe(raw: string) {
-  const title = raw.replaceAll('_', ' ').replace(/^\s*(?:\[[^\]]*]|\([^)]*\))\s*/g, '')
-  const [first, ...tail] = title.split(/\s+[–—-]\s+/)
+  const title = raw.replaceAll('_', ' ')
   const source = /vinyl|винил/i.test(raw)
     ? 'Vinyl-Rip'
     : /\bcd(?:-?rip)?\b/i.test(raw)
@@ -101,10 +98,9 @@ export function describe(raw: string) {
         : undefined
   return {
     title: raw,
-    artist: tail.length ? clean(first) : '',
-    name: clean(tail.join(' - ') || first) || title,
+    ...releaseName(title),
     source,
-    codec: raw.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv)\b/i)?.[1].toUpperCase() ?? '',
+    codec: title.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv)\b/i)?.[1].toUpperCase() ?? '',
     ...quality(raw),
   }
 }
@@ -138,7 +134,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     const info = quality(folder)
     tracks.push({
       file,
-      name: stem.replace(/^\d{1,3}\s*[.)_-]\s*/, '').replaceAll('_', ' ') || stem,
+      name: trackName(stem, hit.artist),
       bytes: f.length,
       codec: codec === 'M4A' && hit.codec === 'ALAC' ? 'ALAC' : codec,
       bits: info.bits ?? hit.bits,
@@ -163,9 +159,19 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
   for (const [path, tracks] of groups) {
     if (tracks.length < 2) return null
     tracks.sort((a, b) => collator.compare(a.file, b.file))
-    const folder = path.split('/').at(-1) || ''
-    const name = groups.size === 1 ? hit.name : clean(folder) || folder
-    albums.push({ name, artist: hit.artist, tracks })
+    const folders = path.split('/')
+    const folder = folders.pop() || ''
+    const number = folder.match(/^(?:cd|disc|disk|диск)\s*[-. ]?(\d+)$/i)?.[1]
+    const sub = releaseName((number ? folders.pop() : folder) || '')
+    const grouped = groups.size > 1 || /discography|дискография/i.test(hit.title)
+    const artist = grouped && sub.artist ? sub.artist : hit.artist
+    if (artist !== hit.artist) for (const track of tracks) track.name = trackName(track.file, artist)
+    albums.push({
+      name: grouped && sub.name ? sub.name : hit.name,
+      artist,
+      disc: Number(number) || undefined,
+      tracks,
+    })
   }
   albums.sort((a, b) => collator.compare(a.name, b.name))
   const { link: _link, ...metadata } = hit

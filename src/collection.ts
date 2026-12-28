@@ -1,3 +1,4 @@
+import { stripArtist } from './names'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { createStore, set, del, values } from 'idb-keyval'
 import { Directory, Filesystem } from '@capacitor/filesystem'
@@ -58,6 +59,11 @@ export function useCollection() {
   useEffect(() => {
     async function read() {
       const entries = await values<Entry>(db)
+      for (const { card } of entries) {
+        if (!card.demo)
+          for (const album of card.albums)
+            for (const track of album.tracks) track.name = stripArtist(track.name, album.artist)
+      }
       if (native) {
         const uris = entries.flatMap((e) => Object.values(e.files))
         if (uris.length) {
@@ -96,6 +102,7 @@ export function useCollection() {
     const old = entry.card
     if (
       (!old.cover && r.cover) ||
+      (r.year && r.year !== old.year) ||
       r.albums.length > old.albums.length ||
       r.albums.some((a) => a.cover && !old.albums.some((prev) => albumId(prev) === albumId(a) && prev.cover))
     )

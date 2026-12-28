@@ -42,6 +42,7 @@ test('Jackett filters titles immediately and polls only the selected magnet', as
         })),
       })
     }
+    if (url.startsWith('https://')) return Response.json([])
     assert.equal(url, config.torr + '/torrents')
     const body = JSON.parse(opts.body as string)
     if (body.action === 'add') {

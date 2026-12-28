@@ -43,6 +43,7 @@ instrument() {
   grep -F 'OK (1 test)' test.log
 }
 
+instrument shortCodecLabels
 instrument saveLike
 adb install -r Volna-debug.apk
 adb shell pm path com.volna.music

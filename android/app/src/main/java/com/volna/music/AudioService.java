@@ -255,6 +255,22 @@ public class AudioService extends Service {
         }
     }
 
+    // Only send compact codec identifiers to the WebView, never a localized VLC description.
+    static String codecTag(String raw) {
+        String tag = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (tag.contains("FLAC") || tag.contains("FREE LOSSLESS") || tag.contains("FREE KOSSLESS")) return "FLAC";
+        if (tag.contains("ALAC") || tag.contains("APPLE LOSSLESS")) return "ALAC";
+        if (tag.contains("MP3") || tag.contains("MPGA") || tag.contains("LAYER III") || tag.contains("LAYER 3")) return "MP3";
+        if (tag.contains("AAC") || tag.contains("MP4A") || tag.contains("ADVANCED AUDIO CODING")) return "AAC";
+        if (tag.contains("DSD") || tag.contains("DSF") || tag.contains("DFF") || tag.contains("DIRECT STREAM DIGITAL")) return "DSD";
+        if (tag.contains("VORBIS") || tag.contains("OGG")) return "OGG";
+        if (tag.contains("OPUS")) return "OPUS";
+        if (tag.contains("WAVPACK")) return "WV";
+        if (tag.contains("AIFF")) return "AIFF";
+        if (tag.contains("WAV") || tag.contains("ARAW") || tag.contains("PCM")) return "WAV";
+        return tag.matches("[A-Z0-9]{2,5}") ? tag : "";
+    }
+
     JSObject status(String knownToken) {
         JSObject out = new JSObject();
         if (tracks == null) return out;
@@ -273,7 +289,7 @@ public class AudioService extends Service {
                 for (int i=0;i<media.getTrackCount();i++) {
                     if (media.getTrack(i) instanceof IMedia.AudioTrack audio) {
                         if (audio.rate > 0) out.put("hz",audio.rate);
-                        if (audio.codec != null) out.put("codec",audio.codec.trim());
+                        if (audio.codec != null) out.put("codec",codecTag(audio.codec));
                         if (audio.bitrate > 0) out.put("kbps",audio.bitrate / 1000d);
                         break;
                     }

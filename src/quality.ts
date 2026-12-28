@@ -1,6 +1,6 @@
 export function codecTag(value?: string, fallback?: string): string {
   const codec = (value || '').trim().toUpperCase()
-  if (/FLAC|FREE LOSSLESS/.test(codec)) return 'FLAC'
+  if (/FLAC|FREE\s+[LK]OSSLESS/.test(codec)) return 'FLAC'
   if (/ALAC|APPLE LOSSLESS/.test(codec)) return 'ALAC'
   if (/MP3|MPGA|MPEG.*LAYER\s*(3|III)/.test(codec)) return 'MP3'
   if (/DSD|DFF|DSF|DIRECT STREAM DIGITAL/.test(codec)) return 'DSD'
@@ -13,4 +13,8 @@ export function codecTag(value?: string, fallback?: string): string {
   if (/WAV|ARAW|PCM|^[SF](16|24|32)/.test(codec)) return fallback === 'AIFF' ? 'AIFF' : 'WAV'
   if (fallback && fallback !== codec) return codecTag(fallback)
   return /^[A-Z0-9]{2,5}$/.test(codec) ? codec : '—'
+}
+
+export function codecList(value: string) {
+  return [...new Set(value.split(' / ').map((item) => codecTag(item)))].join(' / ')
 }

@@ -1,3 +1,6 @@
+import { AppearanceSettings, Segments, type useAppearance } from './Appearance'
+import { normalizeProxy } from './publicSearch'
+import { codecTag, codecList } from './quality'
 import {
   ArrowDown,
   ArrowLeft,
@@ -14,7 +17,7 @@ import {
   Wifi,
 } from 'lucide-react'
 import { Like, SaveFile } from './CollectionView'
-import { useState } from 'react'
+import { useState, useRef, useEffect, type RefObject } from 'react'
 import { emptyCover, rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
 import { initial, normalize, type Config } from './api'
 import { useColors } from './theme'
@@ -24,9 +27,10 @@ import type { Player } from './player'
 function Tags({ r }: { r: Release }) {
   return (
     <div className="tags">
-      {r.codec && <span>{r.codec}</span>}
+      {r.codec && <span>{codecList(r.codec)}</span>}
       {resolution(r) && <span>{resolution(r)}</span>}
       {r.source && <span>{r.source}</span>}
+      {!!r.kbps && <span className="grid-rate">{rateText(r)}</span>}
       {r.albums.length > 0 && (
         <span>
           <ListMusic size={13} /> Потреково
@@ -64,13 +68,37 @@ function Stats({ r }: { r: Release }) {
     </div>
   )
 }
-type CardProps = { r: Release; p: Player; open: (quick?: boolean) => void }
-export function Card({ r, p, open }: CardProps) {
+type CardProps = {
+  enqueue: RefObject<(r: Release) => void>
+  r: Release
+  p: Player
+  open: (quick?: boolean) => void
+}
+export function Card({ r, p, open, enqueue }: CardProps) {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (r.demo || r.cover || !ref.current) return
+    if (!('IntersectionObserver' in window)) {
+      enqueue.current(r)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect()
+          enqueue.current(r)
+        }
+      },
+      { rootMargin: '380px' },
+    )
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [r.title, enqueue])
   const first = r.albums[0]
   const colors = useColors(first?.cover || r.cover)
   const current = first && p.same(first, p.index)
   return (
-    <article className="card" data-release={r.id} style={colors}>
+    <article ref={ref} className="card" data-release={r.id} style={colors}>
       <button className="cover" onClick={() => open()} aria-label={'Открыть ' + r.title}>
         <img src={first?.cover || r.cover || emptyCover} alt="" />
         {r.albums.length > 1 && (
@@ -90,7 +118,10 @@ export function Card({ r, p, open }: CardProps) {
         <div className="card-title">
           <button className="min-w-0 text-left grow" onClick={() => open()} title={r.title}>
             <h2 className="truncate">{r.name}</h2>
-            <p className="truncate">{r.artist || r.tracker}</p>
+            <p className="truncate">
+              {r.artist || r.tracker}
+              {r.year && ' · ' + r.year}
+            </p>
           </button>
           <Like r={r} />
         </div>
@@ -117,8 +148,14 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
         <div className="album-info">
           <img src={a.cover || emptyCover} alt="" />
           <div>
-            <h1>{album?.name || r.name}</h1>
-            <p>{a.artist}</p>
+            <h1>
+              {album?.name || r.name}
+              {album?.disc && ' · CD ' + album.disc}
+            </h1>
+            <p>
+              {a.artist}
+              {a.year && ' · ' + a.year}
+            </p>
             <Tags r={r} />
             <Stats r={r} />
           </div>
@@ -154,7 +191,9 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                       </span>
                       <span className="grow min-w-0">
                         <strong className="block truncate">{t.name}</strong>
-                        <small>{[t.codec, resolution(t), rateText(t)].filter(Boolean).join(' · ')}</small>
+                        <small>
+                          {[codecTag(t.codec), resolution(t), rateText(t)].filter(Boolean).join(' · ')}
+                        </small>
                       </span>
                       <span className="duration">{t.duration ? time(t.duration) : sizeText(t.bytes)}</span>
                     </button>
@@ -174,9 +213,14 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                   <button className="song-main" onClick={() => pick(i)}>
                     <img src={item.cover || emptyCover} alt="" />
                     <span className="grow min-w-0">
-                      <strong className="block truncate">{item.name}</strong>
+                      <strong className="block truncate">
+                        {item.name}
+                        {item.disc && ' · CD ' + item.disc}
+                      </strong>
                       <small>
-                        {item.tracks.length} тр. · {item.tracks[0].codec} {resolution(item.tracks[0])}
+                        {item.year && item.year + ' · '}
+                        {item.tracks.length} тр. · {codecTag(item.tracks[0].codec)}{' '}
+                        {resolution(item.tracks[0])}
                       </small>
                     </span>
                     <ChevronRight />
@@ -203,7 +247,15 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
   )
 }
 
-export function Settings({ config, save }: { config: Config; save: (c: Config) => void }) {
+export function Settings({
+  config,
+  save,
+  appearance,
+}: {
+  appearance: ReturnType<typeof useAppearance>
+  config: Config
+  save: (c: Config) => void
+}) {
   const [values, set] = useState(config)
   const [error, setError] = useState('')
   const update = (patch: Partial<Config>) => {
@@ -218,11 +270,13 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
         if (values.demo) return save(values)
         try {
           const torr = normalize(values.torr || initial.torr)
-          if (values.provider === 'auto') return save({ ...values, torr })
+          const proxy = normalizeProxy(values.proxy, values.region)
+          if (values.provider === 'auto') return save({ ...values, torr, proxy })
           if (!values.key.trim()) throw Error('Введите ключ API.')
           save({
             ...values,
             indexer: normalize(values.indexer),
+            proxy,
             torr,
             key: values.key.trim(),
           })
@@ -232,6 +286,8 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
       }}
     >
       <h1>Настройки</h1>
+      <AppearanceSettings appearance={appearance} />
+      <h2 className="network-title">Сеть и поиск</h2>
       <button
         type="button"
         className="mode-toggle"
@@ -250,8 +306,33 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
         </p>
       ) : (
         <>
+          <Segments
+            label="Сетевой профиль"
+            value={values.region}
+            onChange={(region) => update({ region })}
+            items={[
+              [
+                'ru',
+                <>
+                  Россия <small>без VPN</small>
+                </>,
+              ],
+              [
+                'global',
+                <>
+                  Глобальный <small>с VPN</small>
+                </>,
+              ],
+            ]}
+          />
+          <p className="hint">
+            Torrents CSV, SolidTorrents, Knaben, BitSearch, LimeTorrents и зеркала APIBay.{' '}
+            {values.region === 'ru'
+              ? 'Обложки и названия из iTunes и MusicBrainz.'
+              : 'Также включены основной APIBay и Deezer. VPN подключается отдельно.'}
+          </p>
           <fieldset>
-            <legend>Поиск музыки</legend>
+            <legend>Дополнительный индексатор</legend>
             <div className="choices sources">
               {(['auto', 'Jackett', 'Prowlarr'] as const).map((provider) => (
                 <button
@@ -261,13 +342,13 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
                   className={provider === values.provider ? 'selected' : ''}
                   onClick={() => update({ provider })}
                 >
-                  {provider === 'auto' ? 'Авто' : provider}
+                  {provider === 'auto' ? 'Нет' : provider}
                 </button>
               ))}
             </div>
           </fieldset>
           {values.provider === 'auto' ? (
-            <p className="hint">Volna ищет музыку в APIBay и Torrents CSV. Ключ API не нужен.</p>
+            <p className="hint">Поиск по открытым каталогам работает без ключа API.</p>
           ) : (
             <>
               <label>
@@ -292,9 +373,25 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
                   onChange={(e) => update({ key: e.target.value })}
                 />
               </label>
-              <p className="hint">Ключ хранится на устройстве. Используйте доверенные серверы.</p>
+              <p className="hint">
+                Поиск продолжится и в публичных каталогах. Ключ отправляется только вашему индексатору.
+              </p>
             </>
           )}
+          <label>
+            Прокси поиска · необязательно
+            <input
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              placeholder="https://example.workers.dev/search"
+              value={values.proxy}
+              onChange={(event) => update({ proxy: event.target.value })}
+            />
+          </label>
+          <p className="hint">
+            Volna отправит запрос вашему серверу в параметре q и добавит результаты JSON в общий список.
+          </p>
           <label>
             <span>
               <Wifi size={17} /> Адрес TorrServe
@@ -312,9 +409,6 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
             Volna пробует запустить локальный TorrServe для проверки треков и воспроизведения. Можно указать
             адрес сервера в своей сети. По HTTP данные передаются без шифрования.
           </p>
-          <p className="hint">
-            Для обложек Volna отправляет исполнителя и название альбома в iTunes, Deezer и MusicBrainz.
-          </p>
         </>
       )}
       {error && <p className="error">{error}</p>}
@@ -322,6 +416,7 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
         <Check size={18} />
         Сохранить
       </button>
+      <p className="version">Volna 1.3.0</p>
     </form>
   )
 }
