@@ -1,5 +1,8 @@
 export function codecTag(value?: string, fallback?: string): string {
   const codec = (value || '').trim().toUpperCase()
+  if (/TRUE[ .-]?HD|^TRHD/.test(codec)) return 'TrueHD'
+  if (/DTS[ .-]?HD/.test(codec)) return 'DTS-HD'
+  if (/DTS/.test(codec)) return 'DTS'
   if (/FLAC|FREE\s+[LK]OSSLESS/.test(codec)) return 'FLAC'
   if (/ALAC|APPLE LOSSLESS/.test(codec)) return 'ALAC'
   if (/MP3|MPGA|MPEG.*LAYER\s*(3|III)/.test(codec)) return 'MP3'

@@ -1,3 +1,8 @@
+import { artFor } from './ambient'
+import { qualityName } from './surround'
+import { TrackMenu } from './Playlists'
+import { Backup, Convert, MagnetAction } from './DeviceActions'
+import { isFull } from './native'
 import { AppearanceSettings, Segments, type useAppearance } from './Appearance'
 import { normalizeProxy } from './publicSearch'
 import { codecTag, codecList } from './quality'
@@ -18,7 +23,7 @@ import {
 } from 'lucide-react'
 import { Like, SaveFile } from './CollectionView'
 import { useState, useRef, useEffect, type RefObject } from 'react'
-import { emptyCover, rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
+import { rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
 import { initial, normalize, type Config } from './api'
 import { useColors } from './theme'
 import { PlayIcon } from './Playback'
@@ -27,6 +32,9 @@ import type { Player } from './player'
 function Tags({ r }: { r: Release }) {
   return (
     <div className="tags">
+      {r.tags?.map((tag) => (
+        <span key={tag}>{tag}</span>
+      ))}
       {r.codec && <span>{codecList(r.codec)}</span>}
       {resolution(r) && <span>{resolution(r)}</span>}
       {r.source && <span>{r.source}</span>}
@@ -95,12 +103,13 @@ export function Card({ r, p, open, enqueue }: CardProps) {
     return () => observer.disconnect()
   }, [r.title, enqueue])
   const first = r.albums[0]
-  const colors = useColors(first?.cover || r.cover)
+  const src = first?.cover || artFor(r)
+  const colors = useColors(src)
   const current = first && p.same(first, p.index)
   return (
     <article ref={ref} className="card" data-release={r.id} style={colors}>
       <button className="cover" onClick={() => open()} aria-label={'Открыть ' + r.title}>
-        <img src={first?.cover || r.cover || emptyCover} alt="" />
+        <img loading="lazy" src={src} alt="" />
         {r.albums.length > 1 && (
           <span className="disc">
             <Layers3 size={15} /> Альбомы · {r.albums.length}
@@ -142,11 +151,11 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
           <ArrowLeft size={18} />
           {album && r.albums.length > 1 ? 'Все альбомы' : 'К раздачам'}
         </button>
-        <Like r={r} />
+        <Like r={r} a={album} />
       </div>
       <div className="details-layout">
         <div className="album-info">
-          <img src={a.cover || emptyCover} alt="" />
+          <img src={artFor(a)} alt="" />
           <div>
             <h1>
               {album?.name || r.name}
@@ -176,10 +185,10 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                 </button>
               </div>
               <div className="album-actions">
-                <Like r={r} a={a} />
-                <span>Альбом</span>
+                <MagnetAction r={r} />
                 <SaveFile r={r} a={a} caption />
               </div>
+              <Convert r={r} a={a} />
               {r.demo && <p className="hint">Демо · Тестовые фрагменты в MP3, 320 кбит/с</p>}
               {a.tracks.map((t, i) => {
                 const current = p.same(a, i)
@@ -192,13 +201,14 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                       <span className="grow min-w-0">
                         <strong className="block truncate">{t.name}</strong>
                         <small>
-                          {[codecTag(t.codec), resolution(t), rateText(t)].filter(Boolean).join(' · ')}
+                          {[qualityName(t), resolution(t), rateText(t)].filter(Boolean).join(' · ')}
                         </small>
                       </span>
                       <span className="duration">{t.duration ? time(t.duration) : sizeText(t.bytes)}</span>
                     </button>
                     <Like r={r} a={a} t={t} />
                     <SaveFile r={r} a={a} t={t} />
+                    <TrackMenu r={r} a={a} t={t} />
                   </div>
                 )
               })}
@@ -211,7 +221,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
               {r.albums.map((item, i) => (
                 <div className="row song" data-disc={i} key={item.tracks[0].url}>
                   <button className="song-main" onClick={() => pick(i)}>
-                    <img src={item.cover || emptyCover} alt="" />
+                    <img loading="lazy" src={artFor(item)} alt="" />
                     <span className="grow min-w-0">
                       <strong className="block truncate">
                         {item.name}
@@ -416,7 +426,8 @@ export function Settings({
         <Check size={18} />
         Сохранить
       </button>
-      <p className="version">Volna 1.3.0</p>
+      <Backup />
+      <p className="version">Volna {isFull ? 'Full' : 'Lite'} 1.4.0</p>
     </form>
   )
 }

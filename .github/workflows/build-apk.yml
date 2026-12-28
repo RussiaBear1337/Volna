@@ -17,12 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -51,52 +51,68 @@ jobs:
           printf '%s' "$VOLNA_KEY" | base64 --decode > android/app/volna-debug.keystore
           keytool -list -keystore android/app/volna-debug.keystore -storepass android -alias androiddebugkey
           echo "configured=true" >> "$GITHUB_OUTPUT"
-      - name: Build a lower version for the in-place upgrade test
+      - name: Build Lite for the in-place upgrade test
         if: github.event_name == 'workflow_dispatch' || github.ref_name == 'codex/volna-collection'
         run: |
           chmod +x android/gradlew
-          VOLNA_BUILD_NUMBER=0 ./android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
-          cp android/app/build/outputs/apk/debug/app-debug.apk upgrade-base.apk
-          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk offline-test.apk
-      - name: Assemble debug APK
+          VOLNA_BUILD_NUMBER=0 ./android/gradlew -p android :app:assembleLiteDebug :app:assembleFullDebugAndroidTest
+          cp android/app/build/outputs/apk/lite/debug/app-lite-debug.apk upgrade-base.apk
+          cp android/app/build/outputs/apk/androidTest/full/debug/app-full-debug-androidTest.apk offline-test.apk
+      - name: Build Lite and Full with the same signing identity
         env:
           VOLNA_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x android/gradlew
-          ./android/gradlew -p android :app:assembleDebug
-          cp android/app/build/outputs/apk/debug/app-debug.apk Volna-debug.apk
+          ./android/gradlew -p android :app:assembleLiteDebug :app:assembleFullDebug
+          for flavor in lite full; do
+            cp "android/app/build/outputs/apk/$flavor/debug/app-$flavor-debug.apk" "Volna-$flavor.apk"
+          done
       - name: Verify APK manifest, launcher vectors, alignment and signature
         shell: bash
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-          apk=Volna-debug.apk
-          aapt2 dump badging "$apk" > badging.txt
-          grep -F "package: name='com.volna.music'" badging.txt
-          grep -F "versionCode='$((130000 + GITHUB_RUN_NUMBER))'" badging.txt
-          grep -F "launchable-activity: name='com.volna.music.MainActivity'" badging.txt
-          grep -E "^native-code: .*'arm64-v8a'" badging.txt
-          for icon in ic_launcher ic_launcher_round; do
-            aapt2 dump xmltree "$apk" --file "res/mipmap-anydpi-v26/$icon.xml" > icon.txt
-            for tag in adaptive-icon background foreground monochrome; do
-              grep -F "E: $tag " icon.txt
+          for apk in Volna-lite.apk Volna-full.apk; do
+            aapt2 dump badging "$apk" > badging.txt
+            grep -F "package: name='com.volna.music'" badging.txt
+            grep -F "versionCode='$((140000 + GITHUB_RUN_NUMBER))'" badging.txt
+            grep -F "launchable-activity: name='com.volna.music.MainActivity'" badging.txt
+            grep -E "^native-code: .*'arm64-v8a'" badging.txt
+            for icon in ic_launcher ic_launcher_round; do
+              aapt2 dump xmltree "$apk" --file "res/mipmap-anydpi-v26/$icon.xml" > icon.txt
+              for tag in adaptive-icon background foreground monochrome; do
+                grep -F "E: $tag " icon.txt
+              done
             done
+            for layer in background foreground monochrome; do
+              aapt2 dump xmltree "$apk" --file "res/drawable/ic_launcher_$layer.xml" | grep -F 'E: vector '
+            done
+            zipalign -c -P 16 4 "$apk"
+            apksigner verify --verbose --print-certs "$apk" | tee signer.txt
+            grep -F 'Signer #1 certificate SHA-256 digest:' signer.txt >> "$GITHUB_STEP_SUMMARY"
+            if [[ -f android/app/volna-debug.keystore ]]; then
+              expected=$(keytool -exportcert -keystore android/app/volna-debug.keystore -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+              grep -Fx "Signer #1 certificate SHA-256 digest: $expected" signer.txt
+            fi
           done
-          for layer in background foreground monochrome; do
-            aapt2 dump xmltree "$apk" --file "res/drawable/ic_launcher_$layer.xml" | grep -F 'E: vector '
-          done
-          zipalign -c -P 16 4 "$apk"
-          apksigner verify --verbose --print-certs "$apk" | tee signer.txt
-          grep -F 'Signer #1 certificate SHA-256 digest:' signer.txt >> "$GITHUB_STEP_SUMMARY"
-          if [[ -f android/app/volna-debug.keystore ]]; then
-            expected=$(keytool -exportcert -keystore android/app/volna-debug.keystore -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
-            grep -Fx "Signer #1 certificate SHA-256 digest: $expected" signer.txt
-          fi
+          unzip -Z1 Volna-lite.apk > lite.files
+          unzip -Z1 Volna-full.apk > full.files
+          if grep -F 'libffmpegkit.so' lite.files; then exit 1; fi
+          grep -Fx 'lib/arm64-v8a/libffmpegkit.so' full.files
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.configured == 'true'
         with:
-          name: Volna-debug
-          path: Volna-debug.apk
+          name: Volna-lite
+          path: Volna-lite.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          name: Volna-full
+          path: Volna-full.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -106,7 +122,7 @@ jobs:
         with:
           name: emulator-tests
           path: |
-            Volna-debug.apk
+            Volna-full.apk
             upgrade-base.apk
             offline-test.apk
           if-no-files-found: error
@@ -127,7 +143,7 @@ jobs:
       matrix:
         api: [35, 36]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: emulator-tests

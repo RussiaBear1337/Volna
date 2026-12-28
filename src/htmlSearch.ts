@@ -1,3 +1,4 @@
+import { swarm } from './surround'
 import { parseDocument } from 'htmlparser2'
 import { findAll, findOne, textContent } from 'domutils'
 
@@ -5,7 +6,12 @@ type Element = ReturnType<typeof findAll>[number]
 const has = (el: Element, cls: string) => el.attribs.class?.split(/\s+/).includes(cls) ?? false
 const content = (e?: Element | null) => (e ? textContent(e).trim().replace(/\s+/g, ' ') : '')
 function count(raw: string) {
-  return Number(raw.replace(/[,\s]/g, '').match(/\d+/)?.[0] || 0)
+  return swarm(
+    raw
+      .trim()
+      .match(/-?\d[\d,]*/)?.[0]
+      ?.replaceAll(',', ''),
+  )
 }
 export function bytes(raw: string) {
   const match = raw.match(/([\d.,]+)\s*([KMGT])i?B\b/i)

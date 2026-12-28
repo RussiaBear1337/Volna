@@ -1,5 +1,8 @@
+import { audioTags, bySeeds } from './surround'
 import { releaseName, trackName } from './names'
 export type Quality = {
+  channels?: number
+  tags?: string[]
   codec: string
   bits?: number
   hz?: number
@@ -7,8 +10,19 @@ export type Quality = {
   reported?: boolean
   duration?: number
 }
-export type Track = Quality & { local?: string; name: string; url: string; bytes: number; file: string }
+export type Track = Quality & {
+  ref?: import('./storage').TrackRef
+  artist?: string
+  albumName?: string
+  art?: string
+  local?: string
+  name: string
+  url: string
+  bytes: number
+  file: string
+}
 export type Album = {
+  playlist?: boolean
   year?: string
   disc?: number
   origin?: ReleaseInfo
@@ -48,9 +62,15 @@ export const sorts = ['По сидам', 'По качеству', 'По разм
 export type Sort = (typeof sorts)[number]
 export type Filter = { sort: Sort; codec: string; lossless: boolean }
 export const defaults: Filter = { sort: sorts[0], codec: '', lossless: false }
-export const emptyCover = '/volna.svg'
 
 const byExt: Record<string, string> = {
+  dts: 'DTS',
+  dtshd: 'DTS-HD',
+  ac3: 'AC3',
+  eac3: 'EAC3',
+  mlp: 'MLP',
+  thd: 'TrueHD',
+  truehd: 'TrueHD',
   flac: 'FLAC',
   alac: 'ALAC',
   m4a: 'M4A',
@@ -98,9 +118,11 @@ export function describe(raw: string) {
         : undefined
   return {
     title: raw,
+    tags: audioTags(raw),
     ...releaseName(title),
     source,
-    codec: title.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv)\b/i)?.[1].toUpperCase() ?? '',
+    codec:
+      title.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv|dts|mlp|truehd|ac3|eac3)\b/i)?.[1].toUpperCase() ?? '',
     ...quality(raw),
   }
 }
@@ -135,6 +157,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     tracks.push({
       file,
       name: trackName(stem, hit.artist),
+      tags: audioTags(hit.title + ' ' + path),
       bytes: f.length,
       codec: codec === 'M4A' && hit.codec === 'ALAC' ? 'ALAC' : codec,
       bits: info.bits ?? hit.bits,
@@ -211,7 +234,7 @@ export function select(items: Release[], filter: Filter, query = '') {
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     )
-    .sort((a, b) => rank(b) - rank(a) || b.seeds - a.seeds)
+    .sort((a, b) => (filter.sort === 'По сидам' ? bySeeds(a, b) : rank(b) - rank(a) || bySeeds(a, b)))
 }
 export const sizeText = (n: number) =>
   n >= 2 ** 30 ? +(n / 2 ** 30).toFixed(2) + ' ГБ' : n ? Math.round(n / 2 ** 20) + ' МБ' : '—'

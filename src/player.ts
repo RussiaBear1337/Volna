@@ -1,3 +1,4 @@
+import { artFor } from './ambient'
 import { service, type Status, type Action } from './bridge'
 import { useEffect, useRef, useState } from 'react'
 import { native } from './api'
@@ -20,6 +21,8 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
     status.kbps ||
     (track && duration ? (track.bytes * 8) / duration / 1000 : undefined)
   const info: Quality = {
+    tags: track?.tags,
+    channels: status.channels || track?.channels,
     codec: codecTag(status.codec, track?.codec),
     hz: status.hz || track?.hz,
     kbps,
@@ -186,9 +189,9 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
       album && track
         ? new MediaMetadata({
             title: track.name,
-            artist: album.artist,
-            album: album.name,
-            artwork: album.cover ? [{ src: album.cover }] : [],
+            artist: track.artist || album.artist,
+            album: track.albumName || album.name,
+            artwork: [{ src: track.art || artFor(album) }],
           })
         : null
   }, [album?.name, album?.cover, album?.artist, track?.name])

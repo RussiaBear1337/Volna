@@ -1,6 +1,6 @@
 import { stripArtist } from './names'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { createStore, set, del, values } from 'idb-keyval'
+import { loadLibrary, persist, type Song, type Playlist, type TrackRef } from './storage'
 import { Directory, Filesystem } from '@capacitor/filesystem'
 import type { Album, Release, Track } from './catalog'
 import { native } from './http'
@@ -8,8 +8,8 @@ import { service } from './bridge'
 
 export type Entry = { card: Release; likes: string[]; files: Record<string, string>; time: number }
 export type Target = { r: Release; a?: Album; t?: Track }
-export const trackId = (t: Track) => 'track:' + (t.url.match(/[?&]index=(\d+)/)?.[1] ?? t.name + '|' + t.file)
-export const albumId = (a: Album) => 'album:' + (a.origin?.demo ? a.name : trackId(a.tracks[0]))
+import { trackId, albumId } from './storage'
+export { trackId, albumId }
 export const likeKey = ({ a, t }: Target) => (t ? trackId(t) : a ? albumId(a) : 'release')
 export function itemFromAlbum(a: Album): Release {
   return { ...a.origin!, cover: a.cover, albums: [a] }
@@ -22,11 +22,11 @@ export function combine(entry: Entry | undefined, r: Release): Entry {
   const albums = prior?.albums.length ? [...prior.albums] : []
   for (const a of r.albums) {
     const i = albums.findIndex((first) => albumId(first) === albumId(a))
-    if (i < 0) albums.push(a)
+    if (i < 0) albums.push({ ...a })
     else albums[i] = { ...a, cover: a.cover || albums[i].cover }
   }
   return {
-    card: { ...r, albums, cover: prior?.cover || r.cover || albums[0]?.cover },
+    card: { ...r, albums, cover: r.cover || prior?.cover || albums[0]?.cover },
     likes: entry?.likes || [],
     files: entry?.files || {},
     time: Date.now(),
@@ -35,30 +35,93 @@ export function combine(entry: Entry | undefined, r: Release): Entry {
 export const complete = (entry: Entry | undefined, a: Album) =>
   a.tracks.every((t) => !!entry?.files[trackId(t)])
 
-const db = createStore('volna-collection', 'releases')
-type Shelf = Record<string, Entry>
+export type Shelf = Record<string, Entry>
+export function refFor({ r, a, t }: Song): TrackRef {
+  return { release: r.id, album: albumId(a), track: trackId(t) }
+}
+export const equalRef = (a: TrackRef, b: TrackRef) =>
+  a.release === b.release && a.album === b.album && a.track === b.track
+export function findSong(rows: Shelf, ref: TrackRef): Song | undefined {
+  const r = rows[ref.release]?.card
+  const a = r?.albums.find((a) => albumId(a) === ref.album)
+  const t = a?.tracks.find((t) => trackId(t) === ref.track)
+  return r && a && t ? { r, a, t } : undefined
+}
+export function keepLibrary(rows: Shelf, lists: Playlist[]) {
+  const used = new Set(lists.flatMap((p) => p.items.map((t) => t.release)))
+  return Object.fromEntries(
+    Object.entries(rows).filter(([id, e]) => used.has(id) || e.likes.length || Object.keys(e.files).length),
+  )
+}
 export function useCollection() {
   const [records, change] = useState<Shelf>({})
+  const [playlists, showLists] = useState<Playlist[]>([])
   const [ready, setReady] = useState(false)
   const [message, tell] = useState('')
   const [busy, progress] = useState('')
+  const [target, menu] = useState<Song>()
+  const [converting, percent] = useState<number>()
   const lock = useRef(false)
   const state = useRef<Shelf>({})
+  const lists = useRef<Playlist[]>([])
+  function commit(rows: Shelf, next = lists.current) {
+    const records = keepLibrary(rows, next)
+    state.current = records
+    lists.current = next
+    change(records)
+    showLists(next)
+    void persist({ records, playlists: next }).catch((e) => tell(e.message))
+  }
   function publish(entry: Entry) {
-    const id = entry.card.id
-    const next = { ...state.current }
-    const keep = entry.likes.length > 0 || Object.keys(entry.files).length > 0
-    if (keep) next[id] = entry
-    else delete next[id]
-    state.current = next
-    change(next)
-    void (keep ? set(id, entry, db) : del(id, db)).catch(() =>
-      tell('Не удалось записать коллекцию. Проверьте свободное место.'),
+    commit({ ...state.current, [entry.card.id]: entry })
+  }
+  function saveList(name: string, id?: string, add?: Song) {
+    const title = name.trim().slice(0, 100)
+    if (!title) return
+    if (id)
+      commit(
+        state.current,
+        lists.current.map((p) => (p.id === id ? { ...p, name: title } : p)),
+      )
+    else {
+      const list = { id: crypto.randomUUID(), name: title, items: add ? [refFor(add)] : [] }
+      const rows = add
+        ? { ...state.current, [add.r.id]: combine(state.current[add.r.id], add.r) }
+        : state.current
+      commit(rows, [list, ...lists.current])
+    }
+  }
+  function removeList(id: string) {
+    commit(
+      state.current,
+      lists.current.filter((p) => p.id !== id),
+    )
+  }
+  function toggleSong(id: string, song: Song) {
+    const ref = refFor(song)
+    const next = lists.current.map((p) => {
+      if (id !== p.id) return p
+      const found = p.items.some((t) => equalRef(t, ref))
+      return { ...p, items: found ? p.items.filter((t) => !equalRef(t, ref)) : [...p.items, ref] }
+    })
+    commit({ ...state.current, [song.r.id]: combine(state.current[song.r.id], song.r) }, next)
+  }
+  function moveSong(id: string, i: number, delta: number) {
+    commit(
+      state.current,
+      lists.current.map((p) => {
+        const to = i + delta
+        if (id !== p.id || to < 0 || to >= p.items.length) return p
+        const items = p.items.slice()
+        items.splice(to, 0, items.splice(i, 1)[0])
+        return { ...p, items }
+      }),
     )
   }
   useEffect(() => {
     async function read() {
-      const entries = await values<Entry>(db)
+      const saved = await loadLibrary()
+      const entries = Object.values(saved.records)
       for (const { card } of entries) {
         if (!card.demo)
           for (const album of card.albums)
@@ -70,20 +133,21 @@ export function useCollection() {
           const valid = await service.available({ uris }).catch(() => undefined)
           if (valid) {
             const available = new Set(valid.uris)
-            for (const e of entries) {
+            for (const e of entries)
               for (const [key, uri] of Object.entries(e.files)) if (!available.has(uri)) delete e.files[key]
-            }
           }
         }
       }
-      state.current = Object.fromEntries(
-        entries.filter((e) => e.likes.length || Object.keys(e.files).length).map((e) => [e.card.id, e]),
-      )
+      state.current = keepLibrary(saved.records, saved.playlists)
+      lists.current = saved.playlists
       change(state.current)
+      showLists(saved.playlists)
+      setReady(true)
     }
-    void read()
-      .catch(() => tell('Не удалось прочитать коллекцию.'))
-      .finally(() => setReady(true))
+    void read().catch(() => tell('Не удалось прочитать коллекцию. Доступно восстановление из настроек.'))
+    const error = (event: Event) => tell((event as CustomEvent).detail)
+    window.addEventListener('storageError', error)
+    return () => window.removeEventListener('storageError', error)
   }, [])
   useEffect(() => {
     if (!message) return
@@ -101,10 +165,12 @@ export function useCollection() {
     if (!entry) return
     const old = entry.card
     if (
-      (!old.cover && r.cover) ||
+      (r.cover && old.cover !== r.cover) ||
       (r.year && r.year !== old.year) ||
       r.albums.length > old.albums.length ||
-      r.albums.some((a) => a.cover && !old.albums.some((prev) => albumId(prev) === albumId(a) && prev.cover))
+      r.albums.some(
+        (a) => a.cover && !old.albums.some((prev) => albumId(prev) === albumId(a) && prev.cover === a.cover),
+      )
     )
       publish(combine(entry, r))
   }
@@ -185,9 +251,30 @@ export function useCollection() {
     }
   }
   function localize(a: Album) {
+    if (a.playlist) return a
     return localAlbum(a, a.origin ? state.current[a.origin.id] : undefined)
   }
-  return { records, ready, toggle, download, busy, message, localize, remember, migrate }
+  return {
+    records,
+    playlists,
+    target,
+    menu,
+    tell,
+    converting,
+    percent,
+    saveList,
+    removeList,
+    toggleSong,
+    moveSong,
+    ready,
+    toggle,
+    download,
+    busy,
+    message,
+    localize,
+    remember,
+    migrate,
+  }
 }
 export type Collection = ReturnType<typeof useCollection>
 export const CollectionContext = createContext<Collection | null>(null)

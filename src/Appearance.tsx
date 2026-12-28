@@ -1,3 +1,4 @@
+import { preference, savePreference } from './storage'
 import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
 import { Check, Grid2X2, List, Palette, Pipette, RotateCcw, Sparkles } from 'lucide-react'
 
@@ -27,7 +28,7 @@ const defaults: Appearance = {
 }
 function restore(): Appearance {
   try {
-    const data = JSON.parse(localStorage.getItem('volna.appearance') || '{}')
+    const data = preference<Partial<Appearance>>('appearance', {}) as Appearance
     return {
       mode: data.mode === 'static' ? 'static' : 'dynamic',
       accent: /^#[0-9a-f]{6}$/i.test(data.accent) ? data.accent : defaults.accent,
@@ -44,7 +45,7 @@ export function useAppearance() {
   const [values, set] = useState(restore)
   useEffect(() => {
     try {
-      localStorage.setItem('volna.appearance', JSON.stringify(values))
+      void savePreference('appearance', values).catch(() => {})
     } catch {
       /* Storage may be disabled. */
     }

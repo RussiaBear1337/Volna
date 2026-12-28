@@ -1,3 +1,4 @@
+import { swarm } from './surround'
 import { native, request } from './http'
 import { publicSearch, canonicalHash, searchTimeout, type Region } from './publicSearch'
 export { native } from './http'
@@ -89,17 +90,14 @@ export function candidate(item: Hit, config: Config): Candidate | null {
     }
   }
   const date = new Date(String(item.PublishDate || item.publishDate || ''))
-  const seeds = Number(item.Seeders ?? item.seeders) || 0
+  const seeds = swarm(item.Seeders ?? item.seeders)
   return {
     ...describe(title),
     link,
     seeds,
-    size: Number(item.Size ?? item.size) || 0,
+    size: Math.max(0, Number(item.Size ?? item.size) || 0),
     tracker: String(item.Tracker || item.indexer || config.provider),
-    peers: Math.max(
-      0,
-      Number(item.Leechers ?? item.leechers ?? Number(item.Peers ?? item.peers) - seeds) || 0,
-    ),
+    peers: Math.max(0, swarm(item.Leechers ?? item.leechers ?? Number(item.Peers ?? item.peers) - seeds)),
     date: isNaN(+date) ? '—' : date.toLocaleDateString('ru-RU'),
   }
 }
@@ -133,6 +131,7 @@ async function findCandidates(
   query: string,
   signal: AbortSignal,
   publish: (hits: Candidate[]) => void,
+  surround = false,
 ) {
   const extra =
     config.provider === 'auto'
@@ -155,7 +154,7 @@ async function findCandidates(
             return rows
           },
         }
-  return publicSearch(query, signal, publish, { region: config.region, proxy: config.proxy, extra })
+  return publicSearch(query, signal, publish, { region: config.region, proxy: config.proxy, extra, surround })
 }
 
 export function preview(hit: Candidate): Release {
@@ -174,6 +173,7 @@ export async function search(
   query: string,
   signal: AbortSignal,
   onBatch: (items: Release[]) => void = () => {},
+  surround = false,
 ) {
   function batch(hits: Candidate[]) {
     signal.throwIfAborted()
@@ -182,7 +182,7 @@ export async function search(
     onBatch(cards)
     return cards
   }
-  const { candidates, unavailable } = await findCandidates(config, query, signal, batch)
+  const { candidates, unavailable } = await findCandidates(config, query, signal, batch, surround)
   return { items: batch(candidates), unavailable }
 }
 
@@ -197,7 +197,7 @@ export async function resolveRelease(card: Release, base: string, signal: AbortS
       albums.find((previous) => previous.name === a.name)?.cover ||
       (verified.albums.length === 1 ? cover : undefined)
   }
-  return { ...verified, id, link, cover }
+  return { ...verified, id, hash: canonicalHash(verified.id) ?? verified.hash, link, cover }
 }
 
 const limit = 65536
@@ -279,6 +279,7 @@ export async function probe(t: Track, signal: AbortSignal): Promise<Partial<Qual
   return {
     ...(duration && { duration }),
     ...(kbps && { kbps, reported: false }),
+    ...(f.numberOfChannels && { channels: f.numberOfChannels }),
     ...(f.bitsPerSample && { bits: f.bitsPerSample }),
     ...(f.sampleRate && { hz: f.sampleRate }),
     ...(/^(M4A|ALAC)$/.test(t.codec) &&

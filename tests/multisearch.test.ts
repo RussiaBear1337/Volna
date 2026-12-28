@@ -110,15 +110,15 @@ test('all public, proxy and Prowlarr searches run concurrently, with no credenti
   assert.deepEqual(unavailable, ['APIBay · Party'])
   assert.deepEqual(
     items.map((i) => i.id),
-    [alpha, beta, gamma, encoded],
+    [gamma, alpha, beta, encoded],
   )
   assert.deepEqual(
     items.map((i) => i.seeds),
-    [90, 45, 42, 19],
+    [42, 90, 45, 19],
   )
-  assert.equal(items[2].size, 1024)
-  assert.equal(items[2].peers, 3)
-  assert.equal(items[2].albums.length, 0)
+  assert.equal(items[0].size, 1024)
+  assert.equal(items[0].peers, 3)
+  assert.equal(items[0].albums.length, 0)
 })
 test('base32, escaped magnets, and inert LimeTorrents table parsing', () => {
   assert.equal(canonicalHash('magnet:?xt=urn%3Abtih%3A' + '7'.repeat(32)), encoded)

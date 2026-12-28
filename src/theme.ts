@@ -1,3 +1,4 @@
+import { ambientPalette } from './ambient'
 import ColorThief from 'colorthief/dist/color-thief.mjs'
 import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react'
 
@@ -41,13 +42,13 @@ export const DynamicContext = createContext(true)
 export function useColors(src?: string) {
   const dynamic = useContext(DynamicContext)
   if (!dynamic) src = undefined
-  const [value, set] = useState(cache.get(src || '') || idle)
+  const [value, set] = useState(ambientPalette(src || '') ?? cache.get(src || '') ?? idle)
   useEffect(() => {
     if (!src) {
       set(idle)
       return
     }
-    const known = cache.get(src)
+    const known = ambientPalette(src) ?? cache.get(src)
     if (known) {
       set(known)
       return

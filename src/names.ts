@@ -7,7 +7,7 @@ export function comparable(text: string) {
 }
 
 const tech =
-  /(?:^|[\s,./–—-])(?:web(?:-dl|-?rip)?|cd[ -]?rip|vinyl[ -]?rip|flac|mp3|alac|wav(?:pack)?|m4a|ape|aac|ogg|opus|dsd\d*|lossless|tracks|потреково|discography|дискография|(?:16|24|32)\s*(?:-?\s*(?:bit|бит)|[/-]\s*\d+)|\d{2,4}(?:[.,]\d+)?\s*(?:k(?:hz|bps|bit|b\/s)?|кбит|кгц))(?=$|[^\p{L}\d]).*$/iu
+  /(?:^|[\s,./–—-])(?:dolby[ .-]?atmos|true[ .-]?hd|dts(?:-hd)?|surround|sacd|[57][.,]1(?:ch)?|mlp|web(?:-dl|-?rip)?|cd[ -]?rip|vinyl[ -]?rip|flac|mp3|alac|wav(?:pack)?|m4a|ape|aac|ogg|opus|dsd\d*|lossless|tracks|потреково|discography|дискография|(?:16|24|32)\s*(?:-?\s*(?:bit|бит)|[/-]\s*\d+)|\d{2,4}(?:[.,]\d+)?\s*(?:k(?:hz|bps|bit|b\/s)?|кбит|кгц))(?=$|[^\p{L}\d]).*$/iu
 const leadingTrack = /^(?:\d{1,2}[-.])?(\d{1,3})(?:\s*[.)_-]\s*|\s+)/
 function base(raw: string) {
   return raw
@@ -20,8 +20,16 @@ function base(raw: string) {
     .trim()
 }
 
+export function trimCut(raw: string) {
+  const text = raw.trim()
+  if (!/(?:\.{3,}|…)$/.test(text)) return text
+  const head = text.replace(/(?:\.{3,}|…)$/, '')
+  if (/(?:\d+\s*k|[ -])$/i.test(head)) return head.trim()
+  return head.replace(/\s+\S+$/, '').trim()
+}
+
 export function cleanTerm(raw: string) {
-  const text = base(raw)
+  const text = trimCut(base(raw))
   const stripped = text
     .replace(/^(?:0\d{1,2}\s+|\d{1,3}\s*[.)_-]\s*)/, '')
     .replace(/^(?:19|20)\d{2}\s*[-–—. ]+\s*(?=\S)/, '')

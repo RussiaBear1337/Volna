@@ -5,7 +5,7 @@ import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
 import { demo } from './demo'
 
-export function useLibrary(config: Config, query: string, refresh: number) {
+export function useLibrary(config: Config, query: string, refresh: number, surround = false) {
   const [results, set] = useState<Release[]>([])
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(!config.demo)
@@ -27,46 +27,56 @@ export function useLibrary(config: Config, query: string, refresh: number) {
     const queue: Release[] = []
     const queued = new Set<string>()
     const metadata = new Map<string, Metadata>()
-    let active = 0
+    let scheduled = false
     async function loadCovers() {
-      if (active >= 4) return
-      active++
-      try {
-        while (queue.length && !signal.aborted) {
-          const card = queue.shift()!
-          const info = await identify(card.artist, card.name, signal, config.region)
-          if (!info || signal.aborted) continue
-          metadata.set(card.title, info)
-          set((list) =>
-            list.map((r) => (r.title === card.title && !r.albums.length ? { ...r, ...labels(info) } : r)),
-          )
-        }
-      } catch {
-        /* a new query cancels the artwork queue */
-      } finally {
-        active--
-      }
+      scheduled = false
+      const rows = queue.splice(0)
+      await Promise.all(
+        rows.map(async (card) => {
+          try {
+            const info = await identify(card.artist, card.name, signal, config.region, 300)
+            if (!info || signal.aborted) return
+            metadata.set(card.title, info)
+            set((list) =>
+              list.map((r) => (r.title === card.title && !r.albums.length ? { ...r, ...labels(info) } : r)),
+            )
+          } catch {
+            /* Keep the generated art on lookup failure. */
+          }
+        }),
+      )
     }
     enqueue.current = (row) => {
       if (signal.aborted || queued.has(row.title) || row.albums.length || row.demo) return
       queued.add(row.title)
       queue.push(row)
-      void loadCovers()
-    }
-    void search(config, query, signal, (rows) => {
-      if (signal.aborted) return
-      const visible = rows.filter((r) => !hidden.current.has(r.id))
-      set((previous) => {
-        const opened = new Map(previous.filter((r) => r.albums.length).map((r) => [r.id, r]))
-        return visible.map((r) => {
-          const checked = opened.get(r.id)
-          const meta = metadata.get(r.title)
-          if (checked) return { ...checked, seeds: r.seeds, peers: r.peers }
-          return meta ? { ...r, ...labels(meta) } : r
+      if (!scheduled) {
+        scheduled = true
+        requestAnimationFrame(() => {
+          if (!signal.aborted) void loadCovers()
         })
-      })
-      if (visible.length) setLoading(false)
-    })
+      }
+    }
+    void search(
+      config,
+      query,
+      signal,
+      (rows) => {
+        if (signal.aborted) return
+        const visible = rows.filter((r) => !hidden.current.has(r.id))
+        set((previous) => {
+          const opened = new Map(previous.filter((r) => r.albums.length).map((r) => [r.id, r]))
+          return visible.map((r) => {
+            const checked = opened.get(r.id)
+            const meta = metadata.get(r.title)
+            if (checked) return { ...checked, seeds: r.seeds, peers: r.peers }
+            return meta ? { ...r, ...labels(meta) } : r
+          })
+        })
+        if (visible.length) setLoading(false)
+      },
+      surround,
+    )
       .then(({ unavailable, items }) => {
         if (!signal.aborted && unavailable.length && !items.length)
           setMessage('Не ответили: ' + unavailable.join(', ') + '.')
@@ -80,7 +90,7 @@ export function useLibrary(config: Config, query: string, refresh: number) {
         if (!signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [config, query, refresh])
+  }, [config, query, refresh, surround])
   function hide(id: string) {
     hidden.current.add(id)
     set((rows) => rows.filter((r) => r.id !== id))
@@ -95,7 +105,14 @@ export function useLibrary(config: Config, query: string, refresh: number) {
   return { enqueue, results: config.demo ? demo : results, loading, message, failure, hide, update }
 }
 
-export type Selection = { card: Release; album?: string; track?: string; offline?: boolean; quick?: boolean }
+export type Selection = {
+  best?: Release[]
+  card: Release
+  album?: string
+  track?: string
+  offline?: boolean
+  quick?: boolean
+}
 export function useDetail(
   selection: Selection | undefined,
   config: Config,
@@ -116,7 +133,28 @@ export function useDetail(
     const controller = new AbortController()
     const signal = controller.signal
     async function open(chosen: Selection) {
-      const release = await resolveRelease(chosen.card, base, signal)
+      let release: Release | null = null
+      for (const row of chosen.best || [chosen.card]) {
+        try {
+          const checked = await resolveRelease(row, base, signal)
+          if (!checked) {
+            library.hide(row.id)
+            continue
+          }
+          if (chosen.best && !checked.albums.every((a) => a.tracks.every((t) => t.codec === 'FLAC'))) continue
+          release = checked
+          break
+        } catch (e) {
+          if (signal.aborted || !chosen.best) throw e
+        }
+      }
+      if (chosen.best && !release) {
+        set({
+          selection: chosen,
+          error: 'Не удалось запустить потрековый FLAC. Проверьте TorrServe или выберите другую раздачу.',
+        })
+        return
+      }
       if (signal.aborted) return
       if (!release) {
         library.hide(chosen.card.id)

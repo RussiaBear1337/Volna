@@ -45,9 +45,14 @@ instrument() {
 
 instrument shortCodecLabels
 instrument saveLike
-adb install -r Volna-debug.apk
+adb install -r Volna-full.apk
 adb shell pm path com.volna.music
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
   -c android.intent.category.LAUNCHER com.volna.music | grep -F 'MainActivity'
 instrument collectionSurvivedUpgrade
 instrument saveDemoThroughFilesystemAndPlayLocalCopy
+instrument castToLocalRenderer
+
+adb shell am instrument -w -e class "com.volna.music.ExportTest" \
+  com.volna.music.test/androidx.test.runner.AndroidJUnitRunner | tee test.log
+grep -F 'OK (1 test)' test.log

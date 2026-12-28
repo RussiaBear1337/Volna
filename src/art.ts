@@ -1,3 +1,4 @@
+import { get, set, del, createStore } from 'idb-keyval'
 import { native, request } from './http'
 import { cleanTerm, comparable, matchTracks, stripArtist, type Recording } from './names'
 import type { Album } from './catalog'
@@ -29,7 +30,7 @@ type MB = {
 const apple = 'https://itunes.apple.com/'
 const brainz = 'https://musicbrainz.org/ws/2/'
 const mbHeaders: Record<string, string> = native
-  ? { 'User-Agent': 'Volna/1.3 (https://github.com/RussiaBear1337/Volna)' }
+  ? { 'User-Agent': 'Volna/1.4 (https://github.com/RussiaBear1337/Volna)' }
   : {}
 const maxEntries = 56
 const cache = new Map<string, Metadata>()
@@ -54,7 +55,7 @@ export function matches(id: Identity, artist: string, name: string) {
 }
 const fullArt = (url?: string) => url?.replace('100x100bb', '600x600bb')
 async function itunes(id: Identity, signal: AbortSignal, song?: string) {
-  const q = song ? { artist: id.artist, name: song } : id
+  const q = song ? { artist: id.artist, name: cleanTerm(song) } : id
   const result = await request<{ results: Apple[] }>(
     apple + 'search?entity=' + (song ? 'song' : 'album') + '&media=music&limit=18&term=' + term(q),
     signal,
@@ -66,7 +67,7 @@ async function itunes(id: Identity, signal: AbortSignal, song?: string) {
   const row = result.results.find(
     (r) =>
       matches(id, r.artistName, r.collectionName) &&
-      (!song || comparable(r.trackName || '') === comparable(song)),
+      (!song || comparable(r.trackName || '') === comparable(cleanTerm(song))),
   )
   if (row)
     return {
@@ -135,8 +136,59 @@ async function image(url: string | undefined, signal: AbortSignal) {
   return 'data:image/' + type + ';base64,' + data
 }
 
-async function resolve(id: Identity, region: Region, signal: AbortSignal) {
+const images = createStore('volna-images', 'covers')
+type Cached = { url: string; meta: Metadata }
+function address(region: Region, id: Identity) {
+  return 'volna.art.' + region + ':' + comparable(id.artist) + ':' + comparable(id.name)
+}
+export function cachedArt(artist: string, name: string, region: Region): Cached | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(address(region, clean(artist, name))) || 'null') ?? undefined
+  } catch {
+    return
+  }
+}
+function saveURL(id: Identity, region: Region, url: string, meta: Metadata) {
+  try {
+    const key = address(region, id)
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith('volna.art.'))
+    if (keys.length >= 260 && !keys.includes(key)) {
+      const old = keys[0]
+      const prev = JSON.parse(localStorage.getItem(old) || 'null')
+      localStorage.removeItem(old)
+      if (prev?.url) for (const px of [300, 600]) void del(atSize(prev.url, px), images).catch(() => {})
+    }
+    const { cover, ...small } = meta
+    localStorage.setItem(key, JSON.stringify({ url, meta: small }))
+  } catch {
+    /* Only the artwork cache is optional. */
+  }
+}
+function atSize(url: string, size: number) {
+  return url
+    .replace(/(?:100|300|600)x(?:100|300|600)bb/, size + 'x' + size + 'bb')
+    .replace('/front-1200', size === 300 ? '/front-500' : '/front-1200')
+}
+async function loadCover(url: string, size: number, signal: AbortSignal) {
+  const path = atSize(url, size)
+  const stored =
+    typeof indexedDB === 'undefined' ? undefined : await get<string>(path, images).catch(() => undefined)
+  if (stored) return stored
+  const data = await image(path, signal)
+  if (data && typeof indexedDB !== 'undefined') void set(path, data, images).catch(() => {})
+  return data
+}
+async function resolve(id: Identity, region: Region, signal: AbortSignal, size: number) {
   if (!id.name || /^(?:discography|дискография)$/i.test(id.name)) return
+  const cached = cachedArt(id.artist, id.name, region)
+  if (cached) {
+    try {
+      const cover = await loadCover(cached.url, size, signal)
+      if (cover) return { ...cached.meta, cover }
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
   const sources: ((id: Identity, signal: AbortSignal) => Promise<Match | undefined>)[] = [itunes]
   if (region === 'global') sources.push(deezer)
   sources.push(musicBrainz)
@@ -148,8 +200,11 @@ async function resolve(id: Identity, region: Region, signal: AbortSignal) {
       if (!match) continue
       const { url, ...data } = match
       result = { ...data, ...result, year: result?.year ?? data.year }
-      result.cover = await image(url, signal)
-      if (result.cover) break
+      if (url) result.cover = await loadCover(url, size, signal)
+      if (result.cover && url) {
+        saveURL(id, region, url, result)
+        break
+      }
     } catch {
       signal.throwIfAborted()
     }
@@ -157,9 +212,15 @@ async function resolve(id: Identity, region: Region, signal: AbortSignal) {
   return result
 }
 
-export function identify(artist: string, name: string, signal: AbortSignal, region: Region = 'ru') {
+export function identify(
+  artist: string,
+  name: string,
+  signal: AbortSignal,
+  region: Region = 'ru',
+  size: 300 | 600 = 600,
+) {
   const id = clean(artist, name)
-  const key = [region, comparable(id.artist), comparable(id.name)].join(':')
+  const key = [size, region, comparable(id.artist), comparable(id.name)].join(':')
   const known = cache.get(key)
   if (known) return Promise.resolve(known)
   let requests = inFlight.get(signal)
@@ -169,7 +230,7 @@ export function identify(artist: string, name: string, signal: AbortSignal, regi
   }
   const pending = requests.get(key)
   if (pending) return pending
-  const task = resolve(id, region, signal).then((meta) => {
+  const task = resolve(id, region, signal, size).then((meta) => {
     signal.throwIfAborted()
     if (meta?.cover) remember(cache, key, meta)
     return meta

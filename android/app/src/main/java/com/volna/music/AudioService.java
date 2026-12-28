@@ -139,6 +139,7 @@ public class AudioService extends Service {
 
     private void open(int position) {
         index = position;
+        if(album.optBoolean("playlist")) art=cover(track().optString("art"));
         startOffset = 0;
         error = "";
         ended = interrupted = playing = false;
@@ -288,6 +289,7 @@ public class AudioService extends Service {
             try {
                 for (int i=0;i<media.getTrackCount();i++) {
                     if (media.getTrack(i) instanceof IMedia.AudioTrack audio) {
+                        if (audio.channels > 0) out.put("channels",audio.channels);
                         if (audio.rate > 0) out.put("hz",audio.rate);
                         if (audio.codec != null) out.put("codec",codecTag(audio.codec));
                         if (audio.bitrate > 0) out.put("kbps",audio.bitrate / 1000d);
@@ -307,12 +309,12 @@ public class AudioService extends Service {
 
     private void publish() {
         String name = track().optString("name");
-        String artist = album.optString("artist");
+        String artist = track().optString("artist",album.optString("artist"));
         boolean busy = loading || playing;
         int state = loading ? PlaybackState.STATE_BUFFERING : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
         session.setMetadata(new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE,name)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM,album.optString("name"))
+            .putString(MediaMetadata.METADATA_KEY_ALBUM,track().optString("albumName",album.optString("name")))
             .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art)
             .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,player.getLength())).build());

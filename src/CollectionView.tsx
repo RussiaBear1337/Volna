@@ -1,7 +1,11 @@
+import { artFor } from './ambient'
+import { Playlists, TrackMenu } from './Playlists'
+import type { Player } from './player'
+import type { Config } from './api'
 import { codecTag, codecList } from './quality'
 import { useState } from 'react'
 import { Download, CircleCheck, Heart, Library, Play, Disc3, Music2, Layers3 } from 'lucide-react'
-import { emptyCover, type Release, type Album, type Track } from './catalog'
+import { type Release, type Album, type Track } from './catalog'
 import { albumId, complete, likeKey, trackId, useShelf, type Target } from './collection'
 import { useColors } from './theme'
 import type { Selection } from './library'
@@ -60,7 +64,7 @@ type Kind = 'Раздачи' | 'Альбомы' | 'Треки' | 'Скачано
 type Tile = Target & { kind: Kind; offline: boolean }
 function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void }) {
   const { r, a, t, kind, offline } = tile
-  const cover = a?.cover || r.cover || r.albums[0]?.cover
+  const cover = a ? artFor(a) : r.cover || r.albums[0]?.cover || artFor(r)
   const colors = useColors(cover)
   const title = t?.name || a?.name || r.name
   const label = t ? 'Трек' : a ? 'Альбом' : 'Раздача'
@@ -69,7 +73,7 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
   return (
     <article className="card saved-card" data-release={r.id} style={colors}>
       <button className="cover" onClick={show} aria-label={'Открыть ' + label.toLowerCase() + ' ' + title}>
-        <img src={cover || emptyCover} alt="" />
+        <img loading="lazy" src={cover} alt="" />
         <span className="disc">
           <Icon size={13} />
           {label}
@@ -94,6 +98,7 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
           </button>
           <Like r={r} a={a} t={t} />
         </div>
+        {a && t && <TrackMenu r={r} a={a} t={t} />}
         <small className="truncate">
           {t
             ? a?.name + ' · ' + codecTag(t.codec)
@@ -105,8 +110,18 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
     </article>
   )
 }
-export function CollectionView({ open, browse }: { open: (s: Selection) => void; browse: () => void }) {
-  const { records, ready } = useShelf()
+export function CollectionView({
+  open,
+  browse,
+  p,
+  config,
+}: {
+  p: Player
+  config: Config
+  open: (s: Selection) => void
+  browse: () => void
+}) {
+  const { records, ready, playlists } = useShelf()
   const [filter, choose] = useState<Kind | 'Все'>('Все')
   const tiles: Tile[] = []
   for (const entry of Object.values(records).sort((a, b) => b.time - a.time)) {
@@ -142,6 +157,7 @@ export function CollectionView({ open, browse }: { open: (s: Selection) => void;
           Коллекция <small>{visible.length}</small>
         </h1>
       </div>
+      {filter === 'Все' && <Playlists p={p} config={config} />}
       <div className="shelf-tabs">
         {(['Все', 'Раздачи', 'Альбомы', 'Треки', 'Скачано'] as const).map((f) => (
           <button
@@ -155,7 +171,7 @@ export function CollectionView({ open, browse }: { open: (s: Selection) => void;
           </button>
         ))}
       </div>
-      {ready && !visible.length && (
+      {ready && !visible.length && !(filter === 'Все' && playlists.length) && (
         <section className="empty unavailable">
           <div className="status-icon">{filter === 'Скачано' ? <Download /> : <Library />}</div>
           <h2>{filter === 'Скачано' ? 'Нет скачанных треков' : 'Здесь пока пусто'}</h2>
