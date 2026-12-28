@@ -1,4 +1,6 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core'
+import { native, request } from './http'
+import { publicSearch } from './publicSearch'
+export { native } from './http'
 import { service } from './bridge'
 import {
   describe,
@@ -13,13 +15,26 @@ import {
 
 export interface Config {
   demo: boolean
-  provider: 'Jackett' | 'Prowlarr'
+  provider: 'auto' | 'Jackett' | 'Prowlarr'
   indexer: string
   torr: string
   key: string
 }
-export const initial: Config = { demo: true, provider: 'Jackett', indexer: '', torr: '', key: '' }
-export const native = Capacitor.getPlatform() === 'android'
+export const initial: Config = {
+  demo: false,
+  provider: 'auto',
+  indexer: '',
+  torr: 'http://127.0.0.1:8090',
+  key: '',
+}
+export function restoreConfig(config: Config): Config {
+  const values = { ...initial, ...config }
+  if (!values.torr?.trim()) values.torr = initial.torr
+  if (!values.key?.trim() || !values.indexer?.trim() || !['Jackett', 'Prowlarr'].includes(values.provider))
+    values.provider = 'auto'
+  return values
+}
+
 export function normalize(raw: string) {
   const value = raw.trim()
   const url = new URL(value.includes('://') ? value : 'http://' + value)
@@ -28,55 +43,9 @@ export function normalize(raw: string) {
   return url.href.replace(/\/+$/, '')
 }
 
-async function request<T>(
-  url: string,
-  signal: AbortSignal,
-  headers: Record<string, string> = {},
-  data?: object,
-  binary = false,
-): Promise<T> {
-  signal.throwIfAborted()
-  const method = data ? 'POST' : 'GET'
-  if (data) headers['Content-Type'] = 'application/json'
-  if (native) {
-    const response = await CapacitorHttp.request({
-      url,
-      method,
-      headers,
-      data,
-      connectTimeout: 8000,
-      readTimeout: 20000,
-      responseType: binary ? 'arraybuffer' : 'json',
-    })
-    signal.throwIfAborted()
-    if (response.status < 200 || response.status >= 300) throw Error('HTTP ' + response.status)
-    return response.data as T
-  }
-  const controller = new AbortController()
-  const relay = () => controller.abort()
-  const timer = setTimeout(relay, 25000)
-  signal.addEventListener('abort', relay)
-  try {
-    const res = await fetch(url, {
-      headers,
-      method,
-      signal: controller.signal,
-      body: data ? JSON.stringify(data) : undefined,
-    })
-    if (!res.ok) throw Error('HTTP ' + res.status)
-    if (!binary) return await res.json()
-    const bytes = new Uint8Array(await res.arrayBuffer())
-    let str = ''
-    for (let i = 0; i < bytes.length; i += 8192) str += String.fromCharCode(...bytes.subarray(i, i + 8192))
-    return btoa(str) as T
-  } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', relay)
-  }
-}
-
 export function searchParams(config: Config, query: string) {
   const { provider, indexer, key } = config
+  if (provider === 'auto') throw Error('Автопоиск не использует частный индексатор')
   if (provider === 'Jackett') {
     const params = new URLSearchParams({ apikey: key, Query: query, 'Category[]': '3000' })
     return { url: indexer + '/api/v2.0/indexers/all/results?' + params, headers: undefined }
@@ -129,16 +98,41 @@ export function candidate(item: Hit, config: Config): Candidate | null {
   }
 }
 
+class ConnectionError extends Error {}
+
 async function verify(hit: Candidate, base: string, signal: AbortSignal) {
-  const post = (body: object) => request<Torrent>(base + '/torrents', signal, {}, body)
+  async function post(body: object) {
+    try {
+      return await request<Torrent>(base + '/torrents', signal, {}, body)
+    } catch (e) {
+      signal.throwIfAborted()
+      // A rejected magnet or missing torrent does not mean the server is offline.
+      if (e instanceof Error && /^HTTP (?:400|404|409|422|5\d\d)$/.test(e.message)) throw e
+      throw new ConnectionError('TorrServe недоступен')
+    }
+  }
   let info = await post({ action: 'add', link: hit.link, save_to_db: false, category: 'music' })
   if (!info.hash) throw Error('Нет хеша TorrServe')
   for (let i = 0; !info.file_stats?.length && i < 12; i++) {
     await new Promise((resolve) => setTimeout(resolve, 900))
+    signal.throwIfAborted()
     info = await post({ action: 'get', hash: info.hash })
   }
   if (!info.file_stats?.length) throw Error('Нет списка файлов')
   return inspect(hit, info, base)
+}
+
+async function findCandidates(config: Config, query: string, signal: AbortSignal) {
+  if (config.provider === 'auto') return publicSearch(query, signal)
+  const { url, headers } = searchParams(config, query)
+  const data = await request<Hit[] | { Results: Hit[] }>(url, signal, headers)
+  const rows = Array.isArray(data) ? data : data.Results
+  if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
+  const candidates = rows
+    .map((r) => candidate(r, config))
+    .filter((h): h is Candidate => !!h)
+    .sort((a, b) => b.seeds - a.seeds)
+  return { candidates, unavailable: [] as string[] }
 }
 
 export async function search(
@@ -148,33 +142,33 @@ export async function search(
   onRelease: (result: Release) => void,
   onProgress: (done: number, total: number, failed: number) => void,
 ) {
-  const { url, headers } = searchParams(config, query)
-  const data = await request<Hit[] | { Results: Hit[] }>(url, signal, headers)
-  const rows = Array.isArray(data) ? data : data.Results
-  if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
-  const candidates = rows
-    .map((r) => candidate(r, config))
-    .filter((h): h is Candidate => !!h)
-    .sort((a, b) => b.seeds - a.seeds)
+  const { candidates, unavailable } = await findCandidates(config, query, signal)
+  signal.throwIfAborted()
   const seen = new Set<string>()
   const pending = candidates.filter((h) => !seen.has(h.link) && seen.add(h.link))
   const total = pending.length
   let done = 0,
-    failed = 0
+    failed = 0,
+    offline = false
   onProgress(done, total, failed)
   async function worker() {
-    while (pending.length && !signal.aborted) {
+    while (pending.length && !signal.aborted && !offline) {
       const hit = pending.shift()!
       try {
         const r = await verify(hit, config.torr, signal)
         if (r && !signal.aborted) onRelease(r)
-      } catch {
+      } catch (error) {
+        signal.throwIfAborted()
         failed++
+        // A missing local server should not trigger dozens of identical requests.
+        if (error instanceof ConnectionError) offline = true
       }
       if (!signal.aborted) onProgress(++done, total, failed)
     }
   }
   await Promise.all([worker(), worker(), worker()])
+  signal.throwIfAborted()
+  return { offline, unavailable, total, failed }
 }
 
 const art = new Map<string, string>()

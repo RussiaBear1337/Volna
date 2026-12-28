@@ -5,6 +5,11 @@
   inherits: true;
   initial-value: #121212;
 }
+@property --mist {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #121212;
+}
 @property --glow {
   syntax: '<color>';
   inherits: true;
@@ -26,7 +31,8 @@
   --line: rgba(245, 253, 255, 0.105);
   --muted: #a9afb8;
   --gutter: clamp(26px, 4.7vw, 98px);
-  --top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --top: max(env(safe-area-inset-top, 0px), 36px, var(--safe-area-inset-top, 0px));
   --bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 button,
@@ -39,11 +45,13 @@ button {
   transition:
     background 0.22s,
     color 0.22s,
-    transform 0.2s,
+    transform 180ms var(--ease-out),
+    scale 180ms var(--ease-out),
     border-color 0.2s;
 }
 button:active {
-  transform: scale(0.97);
+  scale: 0.95;
+  transition-duration: 80ms;
 }
 button:focus-visible,
 input:focus-visible {
@@ -60,6 +68,7 @@ svg {
     background 0.8s ease,
     --shade 0.8s ease,
     --glow 0.8s ease,
+    --mist 0.8s ease,
     --accent 0.8s ease;
 }
 .app {
@@ -69,19 +78,39 @@ svg {
 .backdrop {
   position: fixed;
   inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #121212;
   z-index: -1;
+}
+.backdrop::before,
+.visualizer {
+  position: absolute;
+  inset: -12%;
+  content: '';
   background:
-    radial-gradient(
-      ellipse 75% 700px at 12% -160px,
-      color-mix(in srgb, var(--shade) 84%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      ellipse 60% 680px at 92% -280px,
-      color-mix(in srgb, var(--glow) 54%, transparent),
-      transparent
-    ),
-    #121212;
+    radial-gradient(ellipse 66% 60% at 20% 18%, var(--shade), transparent),
+    radial-gradient(ellipse 58% 64% at 86% 37%, var(--glow), transparent),
+    radial-gradient(ellipse 74% 69% at 47% 90%, var(--mist), transparent);
+  opacity: 0.75;
+}
+.app[data-themed='true'][data-sheet='false'] .backdrop::before,
+.visualizer {
+  animation: breathe 16s ease-in-out infinite alternate;
+}
+@keyframes breathe {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1.05);
+    opacity: 0.72;
+  }
+  52% {
+    transform: translate3d(5%, 1%, 0) scale(1.16) rotate(9deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-2%, 4%, 0) scale(1.07) rotate(-6deg);
+    opacity: 0.82;
+  }
 }
 .wrap {
   width: min(calc(100% - var(--gutter) * 2), 1520px);
@@ -741,17 +770,9 @@ input[type='range']::-moz-range-thumb {
 }
 .visualizer {
   position: fixed;
-  inset: -20%;
-  background:
-    radial-gradient(ellipse at 30% 25%, var(--shade), transparent 60%),
-    radial-gradient(ellipse at 80% 60%, var(--glow), transparent 55%);
-  animation: drift 13s ease-in-out infinite alternate;
+  pointer-events: none;
   z-index: -1;
-}
-@keyframes drift {
-  to {
-    transform: translate(-5%, 8%) rotate(28deg) scale(1.2);
-  }
+  animation-duration: 11s;
 }
 .player-panel {
   width: min(88%, 460px);
@@ -1427,5 +1448,182 @@ input[type='range']::-moz-range-thumb {
   }
   .player-panel h2 {
     font-size: 21px;
+  }
+}
+
+/* Motion is limited to transforms and opacity. The player leaves the DOM after its exit. */
+.stage {
+  animation: page-in 360ms var(--ease-out) backwards;
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.card,
+.tracks .row,
+.queue button {
+  animation: lift-in 400ms var(--ease-out) backwards;
+  animation-delay: var(--step, 240ms);
+}
+:is(.card, .row, .queue button):nth-child(1) {
+  --step: 0ms;
+}
+:is(.card, .row, .queue button):nth-child(2) {
+  --step: 40ms;
+}
+:is(.card, .row, .queue button):nth-child(3) {
+  --step: 80ms;
+}
+:is(.card, .row, .queue button):nth-child(4) {
+  --step: 120ms;
+}
+:is(.card, .row, .queue button):nth-child(5) {
+  --step: 160ms;
+}
+:is(.card, .row, .queue button):nth-child(6) {
+  --step: 200ms;
+}
+@keyframes lift-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 15px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+[data-morph] {
+  view-transition-name: volna-art;
+}
+::view-transition-group(volna-art) {
+  animation-duration: 400ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-image-pair(volna-art) {
+  overflow: hidden;
+  border-radius: 16px;
+}
+::view-transition-old(root) {
+  animation: page-out 210ms ease-out both;
+}
+::view-transition-new(root) {
+  animation: page-in 360ms var(--ease-out) both;
+}
+@keyframes page-out {
+  to {
+    opacity: 0;
+    transform: translate3d(-9px, 0, 0);
+  }
+}
+.menu,
+.queue,
+.player-art,
+.mini {
+  animation: lift-in 280ms var(--ease-out) backwards;
+}
+.full-player {
+  animation: sheet-up 530ms backwards;
+}
+.full-player.closing {
+  animation: sheet-down 230ms cubic-bezier(0.4, 0, 0.8, 1) forwards;
+  pointer-events: none;
+}
+@keyframes sheet-up {
+  0% {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.65;
+    animation-timing-function: var(--ease-out);
+  }
+  64% {
+    transform: translate3d(0, -1.7%, 0);
+    opacity: 1;
+    animation-timing-function: ease-in-out;
+  }
+  82% {
+    transform: translate3d(0, 0.45%, 0);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes sheet-down {
+  to {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.5;
+  }
+}
+.settings legend {
+  font-size: 14px;
+  font-weight: 650;
+  margin-bottom: 12px;
+}
+.sources {
+  padding: 4px;
+  background: #ffffff0b;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  gap: 4px;
+}
+.sources button {
+  flex: 1;
+  background: transparent;
+  border-color: transparent;
+  padding: 9px 6px;
+}
+.sources button.selected {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: transparent;
+}
+.settings .hint {
+  margin: 14px 0 20px;
+}
+.status-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 22px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  margin-bottom: 8px;
+}
+.unavailable h2 {
+  color: white;
+}
+.unavailable p {
+  font-size: 14px;
+  max-width: 390px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.notice {
+  overflow-wrap: anywhere;
+}
+.skeleton {
+  aspect-ratio: 1/1.76;
+  border-radius: 18px;
+  background:
+    linear-gradient(#ffffff08, #ffffff08) top/100% 57% no-repeat,
+    linear-gradient(#ffffff0c, #ffffff0c) 12% 65%/55% 4% no-repeat,
+    linear-gradient(#ffffff09, #ffffff09) 9% 74%/36% 3% no-repeat,
+    linear-gradient(#ffffff07, #ffffff07) 40% 90%/86% 7% no-repeat,
+    #191a1c;
+  animation: pulse 1.6s ease-in-out infinite alternate;
+}
+@keyframes pulse {
+  from {
+    opacity: 0.42;
+  }
+  to {
+    opacity: 1;
   }
 }

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { emptyCover, rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
-import { normalize, type Config } from './api'
+import { initial, normalize, type Config } from './api'
 import { useColors } from './theme'
 import { PlayIcon } from './Playback'
 import type { Player } from './player'
@@ -67,9 +67,9 @@ type CardProps = { r: Release; p: Player; saved: boolean; save: () => void; open
 export function Card({ r, p, saved, save, open }: CardProps) {
   const first = r.albums[0]
   const colors = useColors(first.cover)
-  const current = first.tracks.some((_, i) => p.same(first, i))
+  const current = p.same(first, p.index)
   return (
-    <article className="card" style={colors}>
+    <article className="card" data-release={r.id} style={colors}>
       <button className="cover" onClick={open} aria-label={'Открыть ' + r.title}>
         <img src={first.cover || emptyCover} alt="" />
         {r.albums.length > 1 && (
@@ -169,7 +169,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                 Альбомы <small>{r.albums.length}</small>
               </h2>
               {r.albums.map((item, i) => (
-                <button className="row" key={item.tracks[0].url} onClick={() => pick(i)}>
+                <button className="row" data-disc={i} key={item.tracks[0].url} onClick={() => pick(i)}>
                   <img src={item.cover || emptyCover} alt="" />
                   <span className="grow min-w-0">
                     <strong className="block truncate">{item.name}</strong>
@@ -212,11 +212,13 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
         e.preventDefault()
         if (values.demo) return save(values)
         try {
+          const torr = normalize(values.torr || initial.torr)
+          if (values.provider === 'auto') return save({ ...values, torr })
           if (!values.key.trim()) throw Error('Введите ключ API.')
           save({
             ...values,
             indexer: normalize(values.indexer),
-            torr: normalize(values.torr),
+            torr,
             key: values.key.trim(),
           })
         } catch (e) {
@@ -239,59 +241,73 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
       {values.demo ? (
         <p className="hint">
           Оригинальные обложки и три офлайн-фрагмента. Данные раздач вымышлены. Выключите демо-режим, чтобы
-          подключить свои серверы.
+          включить поиск по сети.
         </p>
       ) : (
         <>
+          <fieldset>
+            <legend>Поиск музыки</legend>
+            <div className="choices sources">
+              {(['auto', 'Jackett', 'Prowlarr'] as const).map((provider) => (
+                <button
+                  key={provider}
+                  type="button"
+                  aria-pressed={provider === values.provider}
+                  className={provider === values.provider ? 'selected' : ''}
+                  onClick={() => update({ provider })}
+                >
+                  {provider === 'auto' ? 'Авто' : provider}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          {values.provider === 'auto' ? (
+            <p className="hint">Volna ищет музыку в APIBay и Torrents CSV. Ключ API не нужен.</p>
+          ) : (
+            <>
+              <label>
+                <span>
+                  <Server size={17} /> Адрес {values.provider}
+                </span>
+                <input
+                  required
+                  placeholder={'192.168.1.10:' + (values.provider === 'Jackett' ? '9117' : '9696')}
+                  value={values.indexer}
+                  onChange={(e) => update({ indexer: e.target.value })}
+                />
+              </label>
+              <label>
+                Ключ API {values.provider}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required
+                  placeholder="Ключ из настроек индексатора"
+                  value={values.key}
+                  onChange={(e) => update({ key: e.target.value })}
+                />
+              </label>
+              <p className="hint">Ключ хранится на устройстве. Используйте доверенные серверы.</p>
+            </>
+          )}
           <label>
             <span>
               <Wifi size={17} /> Адрес TorrServe
             </span>
             <input
               required
-              placeholder="192.168.1.10:8090"
+              placeholder={initial.torr}
               value={values.torr}
+              autoCapitalize="none"
+              inputMode="url"
               onChange={(e) => update({ torr: e.target.value })}
             />
           </label>
-          <div className="choices">
-            {(['Jackett', 'Prowlarr'] as const).map((provider) => (
-              <button
-                key={provider}
-                type="button"
-                className={provider === values.provider ? 'selected' : ''}
-                onClick={() => update({ provider })}
-              >
-                {provider}
-              </button>
-            ))}
-          </div>
-          <label>
-            <span>
-              <Server size={17} /> Адрес {values.provider}
-            </span>
-            <input
-              required
-              placeholder={'192.168.1.10:' + (values.provider === 'Jackett' ? '9117' : '9696')}
-              value={values.indexer}
-              onChange={(e) => update({ indexer: e.target.value })}
-            />
-          </label>
-          <label>
-            Ключ API {values.provider}
-            <input
-              type="password"
-              autoComplete="off"
-              required
-              placeholder="Ключ из настроек индексатора"
-              value={values.key}
-              onChange={(e) => update({ key: e.target.value })}
-            />
-          </label>
           <p className="hint">
-            Подключайте доверенные серверы. Ключ сохраняется на устройстве. HTTP передаёт данные без
-            шифрования. Для обложек имя исполнителя и альбома отправляется в Deezer.
+            Для проверки треков и воспроизведения запустите TorrServe на телефоне или укажите адрес сервера в
+            своей сети. По HTTP данные передаются без шифрования.
           </p>
+          <p className="hint">Для обложек Volna отправляет исполнителя и название альбома в Deezer.</p>
         </>
       )}
       {error && <p className="error">{error}</p>}

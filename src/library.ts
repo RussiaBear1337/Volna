@@ -12,14 +12,20 @@ export function useLibrary(
 ) {
   const [results, set] = useState<Release[]>([])
   const [message, setMessage] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!config.demo)
   const [failure, setFailure] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const inspectAlbum = useRef<((id: string) => void) | undefined>(undefined)
+  useEffect(() => {
+    if (selected) inspectAlbum.current?.(selected)
+  }, [selected])
   const focus = useRef({ selected, albumIndex })
   focus.current = { selected, albumIndex }
   useEffect(() => {
     set([])
     setMessage('')
     setFailure(false)
+    setOffline(false)
     if (config.demo) {
       setLoading(false)
       return
@@ -33,7 +39,7 @@ export function useLibrary(
     const byId = new Map<string, Release>()
     function publish(r: Release) {
       if (signal.aborted) return
-      byId.set(r.id, { ...r })
+      byId.set(r.id, r)
       set([...byId.values()])
     }
     function priority<T extends { release: Release; album: Album }>(list: T[]) {
@@ -83,9 +89,22 @@ export function useLibrary(
       }
       probes--
     }
+    const queued = new Set<string>()
+    function queueTracks(id: string) {
+      const release = byId.get(id)
+      if (!release || queued.has(id)) return
+      queued.add(id)
+      for (const album of release.albums) {
+        for (const track of album.tracks) tracks.push({ release, album, track })
+      }
+      void analyze()
+      void analyze()
+    }
+    inspectAlbum.current = queueTracks
     setLoading(true)
-    setMessage('Поиск в ' + config.provider + '…')
-    let failed = 0
+    setMessage(
+      config.provider === 'auto' ? 'Поиск в APIBay и Torrents CSV…' : 'Поиск в ' + config.provider + '…',
+    )
     search(
       config,
       query,
@@ -95,41 +114,52 @@ export function useLibrary(
         publish(r)
         for (const album of r.albums) {
           albumQueue.push({ release: r, album })
-          for (const track of album.tracks) tracks.push({ release: r, album, track })
         }
         void covers()
         void covers()
-        void analyze()
-        void analyze()
+        // Do not probe the audio streams of every public hit on app launch.
+        if (config.provider !== 'auto' || focus.current.selected === r.id) queueTracks(r.id)
       },
-      (n, total, errors) => {
-        failed = errors
+      (n, total) => {
         setMessage('Проверено в TorrServe ' + n + ' из ' + total)
       },
     )
-      .then(() => {
+      .then(({ offline, failed, total, unavailable }) => {
         if (signal.aborted) return
-        setFailure(failed > 0)
-        setMessage(
-          failed
-            ? 'TorrServe не вернул список файлов для ' + failed + ' раздач. Проверьте адрес и наличие сидов.'
-            : '',
-        )
+        setOffline(offline)
+        setFailure(offline || (failed > 0 && !byId.size))
+        const issues = []
+        if (offline)
+          issues.push(
+            'Найдено раздач: ' +
+              total +
+              '. Для проверки файлов запустите TorrServe по адресу ' +
+              config.torr +
+              ' или измените его в настройках.',
+          )
+        else if (failed) issues.push('Не удалось получить списки файлов для ' + failed + ' раздач.')
+        if (unavailable.length) issues.push('Нет связи с ' + unavailable.join(', ') + '.')
+        setMessage(issues.join(' '))
       })
       .catch((e) => {
         if (!signal.aborted) {
           setFailure(true)
           setMessage(
-            config.provider +
-              ' недоступен. Проверьте адрес и ключ API. ' +
-              (/^HTTP \d+$/.test(e.message) ? e.message : ''),
+            config.provider === 'auto'
+              ? 'Не удалось подключиться к APIBay и Torrents CSV. Проверьте доступ к сети.'
+              : config.provider +
+                  ' недоступен. Проверьте адрес и ключ API. ' +
+                  (/^HTTP \d+$/.test(e.message) ? e.message : ''),
           )
         }
       })
       .finally(() => {
         if (!signal.aborted) setLoading(false)
       })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      inspectAlbum.current = undefined
+    }
   }, [config, query, refresh])
-  return { results: config.demo ? demo : results, message, loading, failure }
+  return { results: config.demo ? demo : results, message, loading, failure, offline }
 }

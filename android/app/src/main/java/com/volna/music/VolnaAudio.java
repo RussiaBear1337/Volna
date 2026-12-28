@@ -2,6 +2,7 @@ package com.volna.music;
 
 import android.content.Intent;
 import android.util.Base64;
+import android.view.HapticFeedbackConstants;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -19,6 +20,13 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "VolnaAudio")
 public class VolnaAudio extends Plugin {
     private final ExecutorService readers = Executors.newFixedThreadPool(3);
+
+    @PluginMethod public void tap(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            getBridge().getWebView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            call.resolve();
+        });
+    }
 
     @PluginMethod public void loadQueue(PluginCall call) {
         JSObject album = call.getObject("album");

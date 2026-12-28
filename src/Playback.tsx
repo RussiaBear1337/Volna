@@ -106,12 +106,18 @@ export function MiniPlayer({ p, expand }: { p: Player; expand: () => void }) {
     </div>
   )
 }
-export function FullPlayer({ p, close }: { p: Player; close: () => void }) {
+export function FullPlayer({ p, close, closing }: { p: Player; close: () => void; closing: boolean }) {
   const [list, setList] = useState(false)
   const colors = useColors(p.album?.cover)
   if (!p.album || !p.track) return null
   return (
-    <section className="full-player" style={colors} role="dialog" aria-modal="true" aria-label="Плеер">
+    <section
+      className={'full-player' + (closing ? ' closing' : '')}
+      style={colors}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Плеер"
+    >
       <div className="visualizer" />
       <div className="player-panel">
         <div className="flex items-center justify-between gap-4">

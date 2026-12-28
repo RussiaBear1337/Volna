@@ -12,6 +12,7 @@ export interface Status extends Partial<Quality> {
 }
 export type Action = 'play' | 'pause' | 'prev' | 'next' | 'seek' | 'volume' | 'stop'
 export const service = registerPlugin<{
+  tap(): Promise<void>
   loadQueue(x: { album: Album; index: number; token: string; volume: number; offset: number }): Promise<void>
   read(x: { url: string; offset: number }): Promise<{ base64: string }>
   command(x: { action: Action; value?: number }): Promise<void>
