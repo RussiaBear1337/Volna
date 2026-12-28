@@ -180,9 +180,11 @@ final class Renderer {
                         + "</u:"
                         + action
                         + "></s:Body></s:Envelope>";
+        byte[] xml = text.getBytes(StandardCharsets.UTF_8);
+        conn.setFixedLengthStreamingMode(xml.length);
         try {
             try (OutputStream out = conn.getOutputStream()) {
-                out.write(text.getBytes(StandardCharsets.UTF_8));
+                out.write(xml);
             }
             int status = conn.getResponseCode();
             if (status < 200 || status >= 300)

@@ -31,7 +31,7 @@ final class CastSource extends NanoHTTPD {
                 || uri.getUserInfo() != null) throw new IOException("Нет ссылки на поток");
         if (name.matches("127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0|\\[::1\\]"))
             return uri.buildUpon()
-                    .authority(host + (uri.getPort() == -1 ? "" : ":" + uri.getPort()))
+                    .encodedAuthority(host + (uri.getPort() == -1 ? "" : ":" + uri.getPort()))
                     .build()
                     .toString();
         return original;
