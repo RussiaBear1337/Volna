@@ -77,15 +77,23 @@ export function combinePublic(feeds: { source: Source; rows: Row[] }[]) {
   return [...best.values()].sort((a, b) => b.seeds - a.seeds)
 }
 
-export async function publicSearch(query: string, signal: AbortSignal) {
+export async function publicSearch(
+  query: string,
+  signal: AbortSignal,
+  publish?: (hits: Candidate[]) => void,
+) {
   const urls = publicUrls(query)
   const providers = Object.keys(urls) as Source[]
   // No indexer URL, API key or user-supplied headers are passed to public services.
+  const feeds: { source: Source; rows: Row[] }[] = []
   const results = await Promise.allSettled(
-    providers.map(async (source) => ({
-      source,
-      rows: unpack(await request(urls[source], signal, {}, undefined, false, 8000)),
-    })),
+    providers.map(async (source) => {
+      const feed = { source, rows: unpack(await request(urls[source], signal, {}, undefined, false, 8000)) }
+      signal.throwIfAborted()
+      feeds.push(feed)
+      if (feeds.length < providers.length) publish?.(combinePublic(feeds))
+      return feed
+    }),
   )
   signal.throwIfAborted()
   const unavailable = providers.filter((_, i) => results[i].status === 'rejected')

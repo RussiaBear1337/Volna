@@ -7,13 +7,13 @@ import {
   Check,
   ChevronRight,
   Disc3,
-  Heart,
   Layers3,
   ListMusic,
   Play,
   Server,
   Wifi,
 } from 'lucide-react'
+import { Like, SaveFile } from './CollectionView'
 import { useState } from 'react'
 import { emptyCover, rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
 import { initial, normalize, type Config } from './api'
@@ -24,13 +24,14 @@ import type { Player } from './player'
 function Tags({ r }: { r: Release }) {
   return (
     <div className="tags">
-      <span>{r.codec}</span>
+      {r.codec && <span>{r.codec}</span>}
       {resolution(r) && <span>{resolution(r)}</span>}
       {r.source && <span>{r.source}</span>}
-      <span>
-        <ListMusic size={13} />
-        Потреково
-      </span>
+      {r.albums.length > 0 && (
+        <span>
+          <ListMusic size={13} /> Потреково
+        </span>
+      )}
     </div>
   )
 }
@@ -63,15 +64,15 @@ function Stats({ r }: { r: Release }) {
     </div>
   )
 }
-type CardProps = { r: Release; p: Player; saved: boolean; save: () => void; open: () => void }
-export function Card({ r, p, saved, save, open }: CardProps) {
+type CardProps = { r: Release; p: Player; open: (quick?: boolean) => void }
+export function Card({ r, p, open }: CardProps) {
   const first = r.albums[0]
-  const colors = useColors(first.cover)
-  const current = p.same(first, p.index)
+  const colors = useColors(first?.cover || r.cover)
+  const current = first && p.same(first, p.index)
   return (
     <article className="card" data-release={r.id} style={colors}>
-      <button className="cover" onClick={open} aria-label={'Открыть ' + r.title}>
-        <img src={first.cover || emptyCover} alt="" />
+      <button className="cover" onClick={() => open()} aria-label={'Открыть ' + r.title}>
+        <img src={first?.cover || r.cover || emptyCover} alt="" />
         {r.albums.length > 1 && (
           <span className="disc">
             <Layers3 size={15} /> Альбомы · {r.albums.length}
@@ -81,24 +82,17 @@ export function Card({ r, p, saved, save, open }: CardProps) {
       <button
         className={'quick ' + (current && p.playing ? 'active' : '')}
         aria-label={(current && p.playing ? 'Пауза ' : 'Слушать ') + r.name}
-        onClick={() => (current ? p.toggle() : void p.start(first, 0))}
+        onClick={() => (current ? p.toggle() : r.demo ? void p.start(first, 0) : open(true))}
       >
         <PlayIcon active={current && p.playing} busy={current && p.loading} size={19} />
       </button>
       <div className="card-body">
         <div className="card-title">
-          <button className="min-w-0 text-left grow" onClick={open} title={r.title}>
+          <button className="min-w-0 text-left grow" onClick={() => open()} title={r.title}>
             <h2 className="truncate">{r.name}</h2>
             <p className="truncate">{r.artist || r.tracker}</p>
           </button>
-          <button
-            className={'like ' + (saved ? 'on' : '')}
-            aria-pressed={saved}
-            aria-label={(saved ? 'Убрать из избранного ' : 'В избранное ') + r.name}
-            onClick={save}
-          >
-            <Heart size={20} fill={saved ? 'currentColor' : 'none'} />
-          </button>
+          <Like r={r} />
         </div>
         <Tags r={r} />
         <Stats r={r} />
@@ -112,10 +106,13 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
   const a = album || r.albums[0]
   return (
     <section className="detail">
-      <button className="return" onClick={back}>
-        <ArrowLeft size={18} />
-        {album && r.albums.length > 1 ? 'Все альбомы' : 'К раздачам'}
-      </button>
+      <div className="details-heading flex items-center justify-between">
+        <button className="return" onClick={back}>
+          <ArrowLeft size={18} />
+          {album && r.albums.length > 1 ? 'Все альбомы' : 'К раздачам'}
+        </button>
+        <Like r={r} />
+      </div>
       <div className="details-layout">
         <div className="album-info">
           <img src={a.cover || emptyCover} alt="" />
@@ -141,25 +138,29 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                   Слушать
                 </button>
               </div>
+              <div className="album-actions">
+                <Like r={r} a={a} />
+                <span>Альбом</span>
+                <SaveFile r={r} a={a} caption />
+              </div>
               {r.demo && <p className="hint">Демо · Тестовые фрагменты в MP3, 320 кбит/с</p>}
               {a.tracks.map((t, i) => {
                 const current = p.same(a, i)
                 return (
-                  <button
-                    key={t.url}
-                    className={'row ' + (current && p.playing ? 'on' : '')}
-                    onClick={() => (current ? p.toggle() : void p.start(a, i))}
-                  >
-                    <span className="number">
-                      {current && p.playing ? <AudioLines /> : String(i + 1).padStart(2, '0')}
-                    </span>
-                    <span className="grow min-w-0">
-                      <strong className="block truncate">{t.name}</strong>
-                      <small>{[t.codec, resolution(t), rateText(t)].filter(Boolean).join(' · ')}</small>
-                    </span>
-                    <span className="duration">{t.duration ? time(t.duration) : sizeText(t.bytes)}</span>
-                    <PlayIcon active={current && p.playing} busy={current && p.loading} size={17} />
-                  </button>
+                  <div key={t.url} className={'row song ' + (current && p.playing ? 'on' : '')}>
+                    <button className="song-main" onClick={() => (current ? p.toggle() : void p.start(a, i))}>
+                      <span className="number">
+                        {current && p.playing ? <AudioLines /> : String(i + 1).padStart(2, '0')}
+                      </span>
+                      <span className="grow min-w-0">
+                        <strong className="block truncate">{t.name}</strong>
+                        <small>{[t.codec, resolution(t), rateText(t)].filter(Boolean).join(' · ')}</small>
+                      </span>
+                      <span className="duration">{t.duration ? time(t.duration) : sizeText(t.bytes)}</span>
+                    </button>
+                    <Like r={r} a={a} t={t} />
+                    <SaveFile r={r} a={a} t={t} />
+                  </div>
                 )
               })}
             </>
@@ -169,16 +170,20 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
                 Альбомы <small>{r.albums.length}</small>
               </h2>
               {r.albums.map((item, i) => (
-                <button className="row" data-disc={i} key={item.tracks[0].url} onClick={() => pick(i)}>
-                  <img src={item.cover || emptyCover} alt="" />
-                  <span className="grow min-w-0">
-                    <strong className="block truncate">{item.name}</strong>
-                    <small>
-                      {item.tracks.length} тр. · {item.tracks[0].codec} {resolution(item.tracks[0])}
-                    </small>
-                  </span>
-                  <ChevronRight />
-                </button>
+                <div className="row song" data-disc={i} key={item.tracks[0].url}>
+                  <button className="song-main" onClick={() => pick(i)}>
+                    <img src={item.cover || emptyCover} alt="" />
+                    <span className="grow min-w-0">
+                      <strong className="block truncate">{item.name}</strong>
+                      <small>
+                        {item.tracks.length} тр. · {item.tracks[0].codec} {resolution(item.tracks[0])}
+                      </small>
+                    </span>
+                    <ChevronRight />
+                  </button>
+                  <Like r={r} a={item} />
+                  <SaveFile r={r} a={item} />
+                </div>
               ))}
             </>
           )}
@@ -304,10 +309,12 @@ export function Settings({ config, save }: { config: Config; save: (c: Config) =
             />
           </label>
           <p className="hint">
-            Для проверки треков и воспроизведения запустите TorrServe на телефоне или укажите адрес сервера в
-            своей сети. По HTTP данные передаются без шифрования.
+            Volna пробует запустить локальный TorrServe для проверки треков и воспроизведения. Можно указать
+            адрес сервера в своей сети. По HTTP данные передаются без шифрования.
           </p>
-          <p className="hint">Для обложек Volna отправляет исполнителя и название альбома в Deezer.</p>
+          <p className="hint">
+            Для обложек Volna отправляет исполнителя и название альбома в iTunes, Deezer и MusicBrainz.
+          </p>
         </>
       )}
       {error && <p className="error">{error}</p>}

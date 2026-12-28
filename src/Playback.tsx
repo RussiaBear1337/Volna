@@ -14,6 +14,8 @@ import {
 import { useState, type CSSProperties } from 'react'
 import { type Player } from './player'
 import { emptyCover, freq, rateText, time } from './catalog'
+import { Like, SaveFile } from './CollectionView'
+import { itemFromAlbum } from './collection'
 import { useColors } from './theme'
 
 export function PlayIcon({ active = false, busy = false, size = 18 }) {
@@ -110,6 +112,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
   const [list, setList] = useState(false)
   const colors = useColors(p.album?.cover)
   if (!p.album || !p.track) return null
+  const r = p.album.origin ? itemFromAlbum(p.album) : undefined
   return (
     <section
       className={'full-player' + (closing ? ' closing' : '')}
@@ -135,19 +138,30 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
         </div>
         {list ? (
           <div className="queue">
+            {r && (
+              <div className="queue-album">
+                <Like r={r} />
+                <span>Раздача</span>
+                <Like r={r} a={p.album} />
+                <span>Альбом</span>
+                <SaveFile r={r} a={p.album} />
+              </div>
+            )}
             {p.album.tracks.map((t, i) => (
-              <button
-                className={p.index === i ? 'on' : ''}
-                key={t.url}
-                onClick={() => {
-                  if (p.index === i) p.toggle()
-                  else void p.start(p.album!, i)
-                }}
-              >
-                <span>{i + 1}</span>
-                <b className="truncate">{t.name}</b>
-                <PlayIcon active={p.index === i && p.playing} />
-              </button>
+              <div key={t.url} className="queue-track">
+                <button
+                  className={p.index === i ? 'on' : ''}
+                  onClick={() => {
+                    if (p.index === i) p.toggle()
+                    else void p.start(p.album!, i)
+                  }}
+                >
+                  <span>{i + 1}</span>
+                  <b className="truncate">{t.name}</b>
+                  <PlayIcon active={p.index === i && p.playing} />
+                </button>
+                {r && <Like r={r} a={p.album} t={t} />}
+              </div>
             ))}
           </div>
         ) : (
@@ -155,13 +169,17 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
         )}
         <div className="text-center">
           <h2 className="truncate">{p.track.name}</h2>
-          <p>{p.album.artist}</p>
+          <p className="truncate">{p.album.artist}</p>
           <div className="specs">
-            {[p.info.codec, rateText(p.info), freq(p.info.hz)].filter(Boolean).join('   ·   ')}
+            {[p.info.codec, rateText(p.info), freq(p.info.hz)].filter(Boolean).join(' • ')}
           </div>
         </div>
         <Timeline p={p} />
-        <Controls p={p} />
+        <div className="deck">
+          {r ? <Like r={r} a={p.album} t={p.track} /> : <span />}
+          <Controls p={p} />
+          {r && !r.demo ? <SaveFile r={r} a={p.album} t={p.track} /> : <span />}
+        </div>
         {p.error && <p className="error">{p.error}</p>}
       </div>
     </section>

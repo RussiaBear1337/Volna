@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, restoreConfig, search } from '../src/api'
+import { initial, restoreConfig, resolveRelease, search } from '../src/api'
 import { combinePublic, publicSearch, publicUrls } from '../src/publicSearch'
 import { select, defaults, type Release } from '../src/catalog'
 import { readFile } from 'node:fs/promises'
@@ -109,7 +109,7 @@ test('public search never sends Jackett credentials and tolerates a failed provi
   assert.deepEqual(hits.unavailable, ['APIBay'])
 })
 
-test('a search verifies the tree, suppresses cue and image torrents and preserves TorrServe indexes', async (ctx) => {
+test('clicking a result verifies the tree and suppresses cue and image torrents', async (ctx) => {
   const result: Release[] = []
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
@@ -126,13 +126,17 @@ test('a search verifies the tree, suppresses cue and image torrents and preserve
       hash === a ? ['01.flac', '02.flac'] : hash === b ? ['01.mp3', '02.mp3', 'full.CUE'] : ['entire.flac']
     return Response.json({ hash, file_stats: paths.map((path, i) => ({ path, id: i + 4, length: 1024 })) })
   })
-  await search(
-    { ...initial, key: 'private', indexer: 'http://private' },
-    'Demo',
-    new AbortController().signal,
-    (r) => result.push(r),
-    () => {},
+  const signal = new AbortController().signal
+  const { items } = await search({ ...initial, key: 'private', indexer: 'http://private' }, 'Demo', signal)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(
+    items.map((item) => item.id),
+    [c, a, b],
   )
+  for (const item of items) {
+    const checked = await resolveRelease(item, initial.torr, signal)
+    if (checked) result.push(checked)
+  }
   assert.deepEqual(calls, [c, a, b])
   assert.deepEqual(
     select(result, defaults).map((r) => r.id),
@@ -140,7 +144,7 @@ test('a search verifies the tree, suppresses cue and image torrents and preserve
   )
   assert.match(result[0].albums[0].tracks[0].url, /index=4&play$/)
 })
-test('unreachable TorrServe is different from empty results; no unverifiable cards are shown', async (ctx) => {
+test('unreachable TorrServe does not block the search list', async (ctx) => {
   const results: Release[] = []
   let requests = 0
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
@@ -152,17 +156,12 @@ test('unreachable TorrServe is different from empty results; no unverifiable car
     requests++
     throw new TypeError('Network unavailable')
   })
-  const report = await search(
-    initial,
-    'demo',
-    new AbortController().signal,
-    (r) => results.push(r),
-    () => {},
-  )
-  assert.equal(report.offline, true)
-  assert.equal(report.total, 10)
-  assert.ok(requests <= 3)
-  assert.deepEqual(results, [])
+  const signal = new AbortController().signal
+  const { items } = await search(initial, 'demo', signal)
+  assert.equal(items.length, 10)
+  assert.equal(requests, 0)
+  await assert.rejects(resolveRelease(items[0], initial.torr, signal), /TorrServe/)
+  assert.equal(requests, 1)
 })
 
 test('cancellation and complete outage do not publish stale results', async (ctx) => {
@@ -211,15 +210,8 @@ test('one rejected magnet does not stop the remaining file checks', async (ctx) 
       ],
     })
   })
-  const report = await search(
-    initial,
-    'demo',
-    new AbortController().signal,
-    (r) => results.push(r),
-    () => {},
-  )
-  assert.equal(report.offline, false)
-  assert.equal(report.failed, 4)
-  assert.equal(results.length, 1)
-  assert.ok(results[0].id.startsWith('4'))
+  const signal = new AbortController().signal
+  const { items } = await search(initial, 'demo', signal)
+  await assert.rejects(resolveRelease(items[0], initial.torr, signal), /400/)
+  assert.ok(await resolveRelease(items[4], initial.torr, signal))
 })

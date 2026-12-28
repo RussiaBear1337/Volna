@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { candidate, initial, normalize, probe, search, searchParams } from '../src/api'
+import { candidate, initial, normalize, probe, resolveRelease, search, searchParams } from '../src/api'
 import type { Release } from '../src/catalog'
 import { demo } from '../src/demo'
 
@@ -26,7 +26,7 @@ test('validates server addresses and scopes indexer credentials', () => {
   assert.match(candidate({ ...row, downloadUrl: '/download' }, prowlarr)!.link, /apikey=test/)
   assert.equal(candidate({ ...row, magnetUrl: 'magnet:?xt=test' }, prowlarr)?.link, 'magnet:?xt=test')
 })
-test('publishes only verified Jackett results and polls delayed torrent metadata', async (ctx) => {
+test('Jackett filters titles immediately and polls only the selected magnet', async (ctx) => {
   let added = 0
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     if (url.startsWith(config.indexer)) {
@@ -60,18 +60,15 @@ test('publishes only verified Jackett results and polls delayed torrent metadata
       ],
     })
   })
-  const results: Release[] = []
-  await search(
-    config,
-    '',
-    new AbortController().signal,
-    (r) => results.push(r),
-    () => {},
-  )
-  assert.equal(added, 2)
-  assert.equal(results.length, 1)
-  assert.equal(results[0].peers, 3)
-  assert.equal(results[0].id, 'ok')
+  const signal = new AbortController().signal
+  const { items } = await search(config, '', signal)
+  assert.equal(added, 0)
+  assert.equal(items.length, 2)
+  const valid = await resolveRelease(items[0], config.torr, signal)
+  assert.equal(added, 1)
+  assert.equal(valid?.peers, 3)
+  assert.match(valid!.albums[0].tracks[0].url, /link=ok/)
+  assert.equal(await resolveRelease(items[1], config.torr, signal), null)
 })
 test('uses full FLAC audio size and sample count without downloading the body', async (ctx) => {
   // A final STREAMINFO block with 100 s of 48 kHz, 24-bit stereo.
@@ -118,14 +115,6 @@ test('excludes Usenet and refuses aborted requests before contacting an indexer'
   const mocked = ctx.mock.method(globalThis, 'fetch', async () => Response.json([]))
   const controller = new AbortController()
   controller.abort()
-  await assert.rejects(
-    search(
-      config,
-      '',
-      controller.signal,
-      () => {},
-      () => {},
-    ),
-  )
+  await assert.rejects(search(config, '', controller.signal, () => {}))
   assert.equal(mocked.mock.callCount(), 0)
 })

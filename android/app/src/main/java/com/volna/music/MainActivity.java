@@ -1,11 +1,65 @@
 package com.volna.music;
 
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.os.Bundle;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class MainActivity extends BridgeActivity {
+    private static final String TORRSERVE = "ru.yourok.torrserve";
+    private boolean triedStart;
+
     @Override public void onCreate(Bundle state) {
         registerPlugin(VolnaAudio.class);
         super.onCreate(state);
+    }
+
+    // Called once after the WebView restores its settings, only for local, non-demo playback.
+    void ensureLocalServer() {
+        if (triedStart) return;
+        triedStart = true;
+        new Thread(() -> {
+            HttpURLConnection probe = null;
+            try {
+                probe = (HttpURLConnection) new URL("http://127.0.0.1:8090/echo").openConnection();
+                probe.setConnectTimeout(750);
+                probe.setReadTimeout(1000);
+                if (probe.getResponseCode() > 0) return;
+            } catch (Exception ignored) {
+                // No local HTTP listener.
+            } finally {
+                if (probe != null) probe.disconnect();
+            }
+            runOnUiThread(this::launchTorrServe);
+        }, "Volna-server-check").start();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchTorrServe() {
+        if (isFinishing() || isDestroyed() || !getLifecycle().getCurrentState()
+            .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
+        try {
+            ServiceInfo[] services = getPackageManager().getPackageInfo(TORRSERVE,
+                android.content.pm.PackageManager.GET_SERVICES).services;
+            if (services != null) for (ServiceInfo service : services) {
+                if (service.name.equals(TORRSERVE + ".server.local.TorrService")
+                    && service.enabled && service.exported && service.permission == null) {
+                    ContextCompat.startForegroundService(this, new Intent().setClassName(TORRSERVE, service.name));
+                    return;
+                }
+            }
+            // Current TorrServe exposes only its launcher. Ask Android to bring Volna back on top.
+            Intent launch = getPackageManager().getLaunchIntentForPackage(TORRSERVE);
+            if (launch == null) return;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            Intent back = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivities(new Intent[] { launch, back });
+        } catch (Exception ignored) {
+            // TorrServe is optional. Its absence must not prevent browsing or offline playback.
+        }
     }
 }

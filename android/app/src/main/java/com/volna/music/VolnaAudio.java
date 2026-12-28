@@ -21,6 +21,45 @@ import java.util.concurrent.Executors;
 public class VolnaAudio extends Plugin {
     private final ExecutorService readers = Executors.newFixedThreadPool(3);
 
+    @PluginMethod public void ensureLocalServer(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            ((MainActivity)getActivity()).ensureLocalServer();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod public void storage(PluginCall call) {
+        call.resolve(new JSObject().put("legacy",android.os.Build.VERSION.SDK_INT < 29));
+    }
+
+    @PluginMethod public void publish(PluginCall call) {
+        readers.execute(() -> {
+            try {
+                android.net.Uri uri = MusicStore.publish(getContext(), call.getString("temp",""),
+                    call.getString("title",""), call.getString("file",""), call.getData().optLong("bytes"));
+                call.resolve(new JSObject().put("uri",uri.toString()));
+            } catch (IOException | RuntimeException e) {
+                call.reject("Не удалось сохранить в Music/Volna. Проверьте место и размер файла.",e);
+            }
+        });
+    }
+
+    @PluginMethod public void available(PluginCall call) {
+        readers.execute(() -> {
+            org.json.JSONArray uris = call.getData().optJSONArray("uris");
+            org.json.JSONArray found = new org.json.JSONArray();
+            for (int i=0; uris!=null && i<uris.length(); i++) {
+                String uri = uris.optString(i);
+                try (android.os.ParcelFileDescriptor fd = MusicStore.open(getContext(), uri)) {
+                    if (fd.getStatSize()>0) found.put(uri);
+                } catch (Exception ignored) {
+                    // Removed from the device outside Volna.
+                }
+            }
+            call.resolve(new JSObject().put("uris",found));
+        });
+    }
+
     @PluginMethod public void tap(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             getBridge().getWebView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);

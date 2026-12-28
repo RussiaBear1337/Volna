@@ -1,3 +1,4 @@
+import { attachOrigin } from './catalog'
 import type { Album, Release } from './catalog'
 const rows: [string, string, string, number, number, string, number, number, number, number][] = [
   ['Tidal', 'NØRTH', 'FLAC', 24, 96000, 'WEB', 2840, 128, 12, 1434],
@@ -21,8 +22,8 @@ const titles = [
   ['Silver', 'In Motion', 'Parallel'],
   ['Portal', 'Pines', 'Daylight'],
 ]
-export const demo: Release[] = rows.map(
-  ([name, artist, codec, bits, hz, source, kbps, seeds, peers, mb], i) => {
+export const demo: Release[] = rows
+  .map(([name, artist, codec, bits, hz, source, kbps, seeds, peers, mb], i) => {
     function album(label: string, index: number): Album {
       return {
         name: label,
@@ -61,5 +62,5 @@ export const demo: Release[] = rows.map(
       tracker: i % 2 ? 'NNM-Club' : 'RuTracker',
       albums: i === 8 ? [album('Evergreen', 8), album('Dunes', 5), album('Nocturne', 4)] : [album(name, i)],
     }
-  },
-)
+  })
+  .map(attachOrigin)

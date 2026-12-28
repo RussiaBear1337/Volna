@@ -5,19 +5,8 @@ import { type Album, type Quality } from './catalog'
 import { demo } from './demo'
 
 const idle: Status = { index: 0, playing: false, loading: false, position: 0, error: '', token: '' }
-function label(codec: string) {
-  const aliases: Record<string, string> = {
-    mpga: 'MP3',
-    mp3: 'MP3',
-    araw: 'PCM',
-    mp4a: 'AAC',
-    alac: 'ALAC',
-    flac: 'FLAC',
-    dsd: 'DSD',
-  }
-  return aliases[codec.toLowerCase()] ?? codec.toUpperCase()
-}
-export function usePlayer(isDemo: boolean) {
+import { codecTag } from './quality'
+export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
   const [status, set] = useState<Status>(idle)
   const [volume, setVolume] = useState(1)
   const [audio] = useState(() => new Audio())
@@ -31,7 +20,7 @@ export function usePlayer(isDemo: boolean) {
     status.kbps ||
     (track && duration ? (track.bytes * 8) / duration / 1000 : undefined)
   const info: Quality = {
-    codec: label(status.codec || track?.codec || ''),
+    codec: codecTag(status.codec, track?.codec),
     hz: status.hz || track?.hz,
     kbps,
     duration,
@@ -41,6 +30,7 @@ export function usePlayer(isDemo: boolean) {
     set((s) => ({ ...s, playing: false, loading: false, error: message }))
   }
   async function start(album: Album, index: number, offset = 0) {
+    album = localize(album)
     const id = String(Date.now()) + '-' + index
     token.current = id
     set({ ...idle, album, index, loading: true, token: id, position: offset })

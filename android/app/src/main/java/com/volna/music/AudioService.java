@@ -32,6 +32,12 @@ public class AudioService extends Service {
     private static final String CHANNEL = "volna_playback";
     private static final int NOTICE = 17;
     private final ExecutorService preload = Executors.newSingleThreadExecutor();
+    private ParcelFileDescriptor localTrack;
+    private void closeLocal() {
+        if (localTrack == null) return;
+        try { localTrack.close(); } catch(IOException ignored) {}
+        localTrack = null;
+    }
     private LibVLC vlc;
     private MediaPlayer player;
     private MediaSession session;
@@ -139,8 +145,18 @@ public class AudioService extends Service {
         loading = true;
         publish();
         player.stop();
+        closeLocal();
         String url = track().optString("url");
         try {
+            String saved = track().optString("local");
+            if (!saved.isEmpty()) {
+                localTrack = MusicStore.open(this, saved);
+                Media media = new Media(vlc, localTrack.getFileDescriptor());
+                player.setMedia(media);
+                media.release();
+                resume();
+                return;
+            }
             Uri uri;
             if (url.matches("/demo/[0-2]\\.mp3")) {
                 File local = new File(getCacheDir(), Uri.parse(url).getLastPathSegment());
@@ -220,7 +236,7 @@ public class AudioService extends Service {
                 publish();
                 if (index+1 < tracks.length()) {
                     String next = tracks.optJSONObject(index+1).optString("url");
-                    if (next.startsWith("http") && !next.equals(warmed)) {
+                    if (tracks.optJSONObject(index+1).optString("local").isEmpty() && next.startsWith("http") && !next.equals(warmed)) {
                         warmed = next;
                         preload.execute(() -> {
                             try { VolnaAudio.readRange(next.replace("&play","&preload&stat"), 0, 4096); }
@@ -316,6 +332,7 @@ public class AudioService extends Service {
         player.setEventListener(null);
         player.stop();
         player.release();
+        closeLocal();
         vlc.release();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

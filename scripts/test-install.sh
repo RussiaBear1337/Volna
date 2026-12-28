@@ -32,19 +32,21 @@ done
 adb emu avd name | tr -d '\r' | grep -Fx volna
 [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$api" ]]
 
-# Reproduce the historical upgrade on this disposable AVD only, without starting either app.
-if [[ -n "${OLDER_APK:-}" && -n "${NEWER_APK:-}" ]]; then
-  adb install "$OLDER_APK"
-  if result=$(adb install -r "$NEWER_APK" 2>&1); then
-    echo "Previous builds updated successfully"
-  else
-    echo "$result"
-  fi
-  adb uninstall com.volna.music
-fi
+adb shell svc wifi disable
+adb shell svc data disable
+adb install upgrade-base.apk
+adb install -t offline-test.apk
 
-adb install Volna-debug.apk
+instrument() {
+  adb shell am instrument -w -e class "com.volna.music.OfflineTest#$1" \
+    com.volna.music.test/androidx.test.runner.AndroidJUnitRunner | tee test.log
+  grep -F 'OK (1 test)' test.log
+}
+
+instrument saveLike
+adb install -r Volna-debug.apk
 adb shell pm path com.volna.music
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
   -c android.intent.category.LAUNCHER com.volna.music | grep -F 'MainActivity'
-adb install -r Volna-debug.apk
+instrument collectionSurvivedUpgrade
+instrument saveDemoThroughFilesystemAndPlayLocalCopy

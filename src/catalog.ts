@@ -6,9 +6,9 @@ export type Quality = {
   reported?: boolean
   duration?: number
 }
-export type Track = Quality & { name: string; url: string; bytes: number; file: string }
-export type Album = { name: string; artist: string; cover?: string; tracks: Track[] }
-export type Release = Quality & {
+export type Track = Quality & { local?: string; name: string; url: string; bytes: number; file: string }
+export type Album = { origin?: ReleaseInfo; name: string; artist: string; cover?: string; tracks: Track[] }
+export type ReleaseInfo = Quality & {
   id: string
   title: string
   name: string
@@ -19,8 +19,14 @@ export type Release = Quality & {
   size: number
   date: string
   source?: string
-  albums: Album[]
+  link?: string
   demo?: boolean
+}
+export type Release = ReleaseInfo & { albums: Album[]; cover?: string }
+export function attachOrigin(r: Release) {
+  const { albums, cover, ...origin } = r
+  for (const a of albums) a.origin = origin
+  return r
 }
 export type TorrentFile = { id: number; path: string; length: number }
 export type Torrent = { hash: string; torrent_size?: number; file_stats?: TorrentFile[] }
@@ -84,7 +90,7 @@ function clean(s: string) {
 }
 
 export function describe(raw: string) {
-  const title = raw.replace(/^\s*(?:\[[^\]]*]|\([^)]*\))\s*/g, '')
+  const title = raw.replaceAll('_', ' ').replace(/^\s*(?:\[[^\]]*]|\([^)]*\))\s*/g, '')
   const [first, ...tail] = title.split(/\s+[–—-]\s+/)
   const source = /vinyl|винил/i.test(raw)
     ? 'Vinyl-Rip'
