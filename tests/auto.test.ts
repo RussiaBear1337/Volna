@@ -174,16 +174,23 @@ test('cancellation and complete outage do not publish stale results', async (ctx
   await assert.rejects(pending, { name: 'AbortError' })
 })
 
-test('both adaptive Android icons point to the monochrome vector', async () => {
+test('both Android launcher icons use only the three base vector drawables', async () => {
   const res = 'android/app/src/main/res/'
+  const layers = ['background', 'foreground', 'monochrome']
   for (const name of ['ic_launcher', 'ic_launcher_round']) {
     const xml = await readFile(res + 'mipmap-anydpi-v26/' + name + '.xml', 'utf8')
-    assert.match(xml, /<monochrome android:drawable="@drawable\/ic_launcher_monochrome"/)
+    assert.match(xml, /<adaptive-icon\s/)
+    assert.deepEqual(
+      [...xml.matchAll(/<(\w+)\s+android:drawable="([^"]+)"/g)].map(([, tag, ref]) => [tag, ref]),
+      layers.map((name) => [name, '@drawable/ic_launcher_' + name]),
+    )
   }
-  assert.match(
-    await readFile(res + 'drawable/ic_launcher_monochrome.xml', 'utf8'),
-    /android:strokeColor="#FFFFFFFF"/,
-  )
+  for (const layer of layers) {
+    const xml = await readFile(res + 'drawable/ic_launcher_' + layer + '.xml', 'utf8')
+    assert.match(xml, /<vector\s/)
+    assert.match(xml, /android:pathData="[^"]+"/)
+    assert.doesNotMatch(xml, /@mipmap|<bitmap/)
+  }
 })
 
 test('one rejected magnet does not stop the remaining file checks', async (ctx) => {

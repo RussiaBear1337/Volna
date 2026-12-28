@@ -2,7 +2,7 @@ name: Build Volna APK
 
 on:
   push:
-    branches: [main, 'codex/volna-auto']
+    branches: [main, 'codex/volna-auto', 'codex/volna-install-fix']
   workflow_dispatch:
 
 permissions:
@@ -35,12 +35,45 @@ jobs:
           npm test
       - name: Build React and sync Capacitor
         run: npm run sync
-      - name: Assemble and verify signed APK
+      - name: Configure debug signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VOLNA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            echo "::warning::No persistent debug key configured. An existing installation may have a different signature."
+          else
+            umask 077
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+          fi
+      - name: Assemble debug APK
         run: |
           chmod +x android/gradlew
           ./android/gradlew -p android :app:assembleDebug
           cp android/app/build/outputs/apk/debug/app-debug.apk Volna-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify Volna-debug.apk
+      - name: Verify APK manifest, launcher vectors, alignment and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          apk=Volna-debug.apk
+          aapt2 dump badging "$apk" > badging.txt
+          grep -F "package: name='com.volna.music'" badging.txt
+          grep -F "launchable-activity: name='com.volna.music.MainActivity'" badging.txt
+          grep -E "^native-code: .*'arm64-v8a'" badging.txt
+          for icon in ic_launcher ic_launcher_round; do
+            aapt2 dump xmltree "$apk" --file "res/mipmap-anydpi-v26/$icon.xml" > icon.txt
+            for tag in adaptive-icon background foreground monochrome; do
+              grep -F "E: $tag " icon.txt
+            done
+          done
+          for layer in background foreground monochrome; do
+            aapt2 dump xmltree "$apk" --file "res/drawable/ic_launcher_$layer.xml" | grep -F 'E: vector '
+          done
+          zipalign -c -P 16 4 "$apk"
+          apksigner verify --verbose --print-certs "$apk" | tee signer.txt
+          grep -F 'Signer #1 certificate SHA-256 digest:' signer.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: Volna-debug
@@ -48,3 +81,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  install:
+    name: Installation on API ${{ matrix.api }}
+    needs: android
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'codex/volna-install-fix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Volna-debug
+      - name: Compare certificates with recent main builds
+        if: matrix.api == 35
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/compare-signers.sh
+      - name: Install and reinstall on a clean emulator
+        run: bash scripts/test-install.sh ${{ matrix.api }}
