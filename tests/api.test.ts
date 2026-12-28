@@ -5,7 +5,14 @@ import { candidate, initial, normalize, probe, search, searchParams } from '../s
 import type { Release } from '../src/catalog'
 import { demo } from '../src/demo'
 
-const config = { ...initial, demo: false, key: 'test', indexer: 'http://indexer', torr: 'http://torr' }
+const config = {
+  ...initial,
+  provider: 'Jackett' as const,
+  demo: false,
+  key: 'test',
+  indexer: 'http://indexer',
+  torr: 'http://torr',
+}
 test('validates server addresses and scopes indexer credentials', () => {
   assert.equal(normalize('192.168.1.2:8090/'), 'http://192.168.1.2:8090')
   assert.equal(normalize('https://host/jackett/'), 'https://host/jackett')

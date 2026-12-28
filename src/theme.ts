@@ -1,8 +1,8 @@
 import ColorThief from 'colorthief/dist/color-thief.mjs'
 import { useEffect, useState, type CSSProperties } from 'react'
 
-type Palette = { accent: string; shade: string; glow: string }
-const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212' }
+type Palette = { accent: string; shade: string; glow: string; mist: string }
+const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212', mist: '#121212' }
 const cache = new Map<string, Palette>()
 const thief = new ColorThief()
 function rgb(values: number[]) {
@@ -22,13 +22,20 @@ export function palette(img: HTMLImageElement) {
   const colors = thief.getPalette(img, 6, 8)
   const score = (c: number[]) => Math.max(...c) - Math.min(...c)
   const main = colors.slice(0, 4).reduce((a, b) => (score(b) > score(a) + 14 ? b : a))
-  const second = colors.find((c) => c !== main && score(c) > 45) || colors[0]
+  const others = colors.filter((c) => c !== main)
+  const second = others.find((c) => score(c) > 45) ?? others[0] ?? main
+  const third = others.find((c) => c !== second) ?? main
   const spread = score(main)
   const normalized = spread < 22 ? main : main.map((v) => 230 - (170 * (Math.max(...main) - v)) / spread)
   let highlight = lighten(normalized, 0.08)
   while (luminance(highlight) < 0.46) highlight = lighten(highlight, 0.1)
   const shade = normalized.map((v, i) => 6 + v * 0.19 + main[i] * 0.12)
-  return { accent: rgb(highlight), shade: rgb(shade), glow: rgb(second.map((v) => 12 + v * 0.26)) }
+  return {
+    accent: rgb(highlight),
+    shade: rgb(shade),
+    glow: rgb(second.map((v) => 12 + v * 0.26)),
+    mist: rgb(third.map((v) => 8 + v * 0.27)),
+  }
 }
 export function useColors(src?: string) {
   const [value, set] = useState(cache.get(src || '') || idle)
@@ -59,5 +66,10 @@ export function useColors(src?: string) {
       image.onload = image.onerror = null
     }
   }, [src])
-  return { '--accent': value.accent, '--shade': value.shade, '--glow': value.glow } as CSSProperties
+  return {
+    '--accent': value.accent,
+    '--shade': value.shade,
+    '--glow': value.glow,
+    '--mist': value.mist,
+  } as CSSProperties
 }

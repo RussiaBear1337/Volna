@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App as AndroidApp } from '@capacitor/app'
 import {
@@ -12,12 +12,15 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  WifiOff,
+  ServerOff,
   Settings as Gear,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
 import { defaults, formats, lossless, select, sorts, type Filter } from './catalog'
-import { initial, native, type Config } from './api'
+import { albumTransition, cardArt, detailArt, discArt, reducedMotion, touchFeedback } from './motion'
+import { initial, native, restoreConfig, type Config } from './api'
 import { useLibrary } from './library'
 import { usePlayer } from './player'
 import { useColors } from './theme'
@@ -48,7 +51,7 @@ function Logo() {
 type Menu = 'sort' | 'filter' | null
 type Page = 'home' | 'search' | 'settings' | 'saved'
 function Volna() {
-  const [config, configure] = useState<Config>(() => saved('config', initial))
+  const [config, configure] = useState<Config>(() => restoreConfig(saved('config', initial)))
   const [filter, change] = useState<Filter>(defaults)
   const [favorites, favorite] = useState<string[]>(() => saved('favorites', []))
   const [query, search] = useState('')
@@ -58,7 +61,30 @@ function Volna() {
   const [menu, popup] = useState<Menu>(null)
   const [id, choose] = useState<string>()
   const [index, pick] = useState<number>()
-  const [full, expand] = useState(false)
+  const [sheet, showSheet] = useState<'closed' | 'open' | 'closing'>('closed')
+  const full = sheet !== 'closed'
+  const albumScroll = useRef(0)
+  function closePlayer() {
+    showSheet(reducedMotion() ? 'closed' : 'closing')
+  }
+  useEffect(() => {
+    if (sheet !== 'closing') return
+    const id = window.setTimeout(() => showSheet('closed'), 235)
+    return () => window.clearTimeout(id)
+  }, [sheet])
+  useEffect(() => {
+    if (
+      page !== 'search' ||
+      config.demo ||
+      config.provider !== 'auto' ||
+      id ||
+      query.trim() === submitted ||
+      query.trim().length < 2
+    )
+      return
+    const idTimer = window.setTimeout(() => submit(query.trim()), 550)
+    return () => window.clearTimeout(idTimer)
+  }, [query, submitted, page, config, id])
   const input = useRef<HTMLInputElement>(null)
   const scroll = useRef(0)
   const player = usePlayer(config.demo)
@@ -66,10 +92,14 @@ function Volna() {
   const detail = library.results.find((r) => r.id === id)
   const album = detail && index !== undefined ? detail.albums[index] : undefined
   const colors = useColors((full ? player.album : album || detail?.albums[0] || player.album)?.cover)
-  const items = select(
-    page === 'saved' ? library.results.filter((r) => favorites.includes(r.id)) : library.results,
-    filter,
-    config.demo ? query : '',
+  const items = useMemo(
+    () =>
+      select(
+        page === 'saved' ? library.results.filter((r) => favorites.includes(r.id)) : library.results,
+        filter,
+        config.demo ? query : '',
+      ),
+    [page, library.results, filter, favorites, config.demo, query],
   )
   const count = Number(filter.lossless) + Number(!!filter.codec)
   function navigate(next: Page) {
@@ -77,7 +107,7 @@ function Volna() {
     choose(undefined)
     pick(undefined)
     go(next)
-    expand(false)
+    showSheet('closed')
     if (next === 'home') {
       search('')
       submit('')
@@ -87,17 +117,22 @@ function Volna() {
     window.scrollTo(0, 0)
   }
   function back() {
-    if (full) return expand(false)
+    if (full) return closePlayer()
     if (menu) return popup(null)
     if (detail) {
-      if (album && detail.albums.length > 1) {
-        pick(undefined)
-        window.scrollTo(0, 0)
+      if (album && index !== undefined && detail.albums.length > 1) {
+        albumTransition(detailArt, discArt(index), () => pick(undefined), albumScroll.current)
         return
       }
-      choose(undefined)
-      pick(undefined)
-      requestAnimationFrame(() => window.scrollTo(0, scroll.current))
+      albumTransition(
+        detailArt,
+        cardArt(detail.id),
+        () => {
+          choose(undefined)
+          pick(undefined)
+        },
+        scroll.current,
+      )
       return
     }
     if (page !== 'home' || query) return navigate('home')
@@ -123,7 +158,7 @@ function Volna() {
   }, [])
   useEffect(() => {
     document.body.style.overflow = full ? 'hidden' : ''
-    if (full && !player.album) expand(false)
+    if (full && !player.album) showSheet('closed')
   }, [full, player.album])
   const isSearch = page === 'search'
   function toggleFavorite(key: string) {
@@ -141,6 +176,9 @@ function Volna() {
     <div
       className={'app ' + (player.album ? 'with-player ' : '') + (isSearch ? 'searching' : '')}
       style={colors}
+      onPointerDownCapture={touchFeedback}
+      data-themed={!!(full ? player.album : album || detail?.albums[0] || player.album)?.cover}
+      data-sheet={full}
     >
       <div className="backdrop" />
       <div className="surface" inert={full}>
@@ -194,7 +232,7 @@ function Volna() {
             <div className="tools">
               <button className="mode" onClick={() => navigate('settings')}>
                 <i className={library.failure ? 'bad' : ''} />
-                {config.demo ? 'Демо-режим' : config.provider}
+                {config.demo ? 'Демо-режим' : config.provider === 'auto' ? 'Авто' : config.provider}
               </button>
               <button
                 className={'icon ' + (page === 'saved' ? 'on' : '')}
@@ -213,7 +251,7 @@ function Volna() {
             </div>
           </div>
         </header>
-        <main className="wrap">
+        <main className="wrap stage" key={detail ? detail.id + '-' + index : page}>
           {page === 'settings' ? (
             <Settings
               config={config}
@@ -232,8 +270,8 @@ function Volna() {
               album={album}
               back={back}
               pick={(i) => {
-                pick(i)
-                window.scrollTo(0, 0)
+                albumScroll.current = window.scrollY
+                albumTransition(discArt(i), detailArt, () => pick(i))
               }}
             />
           ) : (
@@ -324,7 +362,7 @@ function Volna() {
                   </div>
                 </div>
               </div>
-              {library.message && (
+              {library.message && (library.loading || items.length > 0 || !library.failure) && (
                 <div className="notice" role="status">
                   {library.loading ? (
                     <LoaderCircle className="animate-spin" size={18} />
@@ -336,7 +374,14 @@ function Volna() {
                   {library.message}
                 </div>
               )}
-              <div className="grid-list">
+              {library.loading && !items.length && (
+                <div className="grid-list skeletons" aria-hidden="true">
+                  {[0, 1, 2, 3].map((n) => (
+                    <div className="skeleton" key={n} />
+                  ))}
+                </div>
+              )}
+              <div className="grid-list" key={submitted + ':' + refresh}>
                 {items.map((r) => (
                   <Card
                     p={player}
@@ -346,14 +391,34 @@ function Volna() {
                     save={() => toggleFavorite(r.id)}
                     open={() => {
                       scroll.current = window.scrollY
-                      choose(r.id)
-                      pick(r.albums.length === 1 ? 0 : undefined)
-                      window.scrollTo(0, 0)
+                      albumTransition(cardArt(r.id), detailArt, () => {
+                        choose(r.id)
+                        pick(r.albums.length === 1 ? 0 : undefined)
+                      })
                     }}
                   />
                 ))}
               </div>
-              {!items.length && !library.loading && (
+              {!items.length && !library.loading && library.failure && (
+                <section className="empty unavailable" role="status">
+                  <div className="status-icon">
+                    {library.offline ? <ServerOff size={28} /> : <WifiOff size={28} />}
+                  </div>
+                  <h2>{library.offline ? 'Нет связи с TorrServe' : 'Поиск временно недоступен'}</h2>
+                  <p>{library.message}</p>
+                  <div className="flex flex-wrap gap-3 justify-center">
+                    <button className="primary" onClick={() => reload((v) => v + 1)}>
+                      <RefreshCw size={16} />
+                      Повторить
+                    </button>
+                    <button className="pill" onClick={() => navigate('settings')}>
+                      <Gear size={16} />
+                      Настройки
+                    </button>
+                  </div>
+                </section>
+              )}
+              {!items.length && !library.loading && !library.failure && (
                 <div className="empty">
                   <Settings2 size={30} />
                   <h2>{page === 'saved' ? 'Нет избранных раздач в выдаче' : 'Нет подходящих раздач'}</h2>
@@ -368,10 +433,10 @@ function Volna() {
                     className="primary"
                     onClick={() => {
                       change(defaults)
-                      navigate(library.failure ? 'settings' : 'home')
+                      navigate('home')
                     }}
                   >
-                    {library.failure ? 'Настройки' : 'К каталогу'}
+                    К каталогу
                   </button>
                 </div>
               )}
@@ -381,7 +446,7 @@ function Volna() {
         <footer>
           {player.error && <div className="error">{player.error}</div>}
           <div className="wrap">
-            <MiniPlayer p={player} expand={() => expand(true)} />
+            <MiniPlayer p={player} expand={() => showSheet('open')} />
             <nav>
               {nav.map(({ label, icon: Icon, click, active }) => (
                 <button key={label} onClick={click} className={active ? 'on' : ''}>
@@ -393,7 +458,7 @@ function Volna() {
           </div>
         </footer>
       </div>
-      {full && <FullPlayer p={player} close={() => expand(false)} />}
+      {full && <FullPlayer p={player} close={closePlayer} closing={sheet === 'closing'} />}
     </div>
   )
 }
