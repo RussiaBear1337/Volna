@@ -1,0 +1,63 @@
+import ColorThief from 'colorthief/dist/color-thief.mjs'
+import { useEffect, useState, type CSSProperties } from 'react'
+
+type Palette = { accent: string; shade: string; glow: string }
+const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212' }
+const cache = new Map<string, Palette>()
+const thief = new ColorThief()
+function rgb(values: number[]) {
+  return 'rgb(' + values.map(Math.round).join(',') + ')'
+}
+function lighten(values: number[], amount: number) {
+  return values.map((x) => x + (255 - x) * amount)
+}
+function luminance(values: number[]) {
+  return values.reduce(
+    (n, x, i) =>
+      n + [0.2126, 0.7152, 0.0722][i] * (x <= 10 ? x / 3294.6 : ((x / 255 + 0.055) / 1.055) ** 2.4),
+    0,
+  )
+}
+export function palette(img: HTMLImageElement) {
+  const colors = thief.getPalette(img, 6, 8)
+  const score = (c: number[]) => Math.max(...c) - Math.min(...c)
+  const main = colors.slice(0, 4).reduce((a, b) => (score(b) > score(a) + 14 ? b : a))
+  const second = colors.find((c) => c !== main && score(c) > 45) || colors[0]
+  const spread = score(main)
+  const normalized = spread < 22 ? main : main.map((v) => 230 - (170 * (Math.max(...main) - v)) / spread)
+  let highlight = lighten(normalized, 0.08)
+  while (luminance(highlight) < 0.46) highlight = lighten(highlight, 0.1)
+  const shade = normalized.map((v, i) => 6 + v * 0.19 + main[i] * 0.12)
+  return { accent: rgb(highlight), shade: rgb(shade), glow: rgb(second.map((v) => 12 + v * 0.26)) }
+}
+export function useColors(src?: string) {
+  const [value, set] = useState(cache.get(src || '') || idle)
+  useEffect(() => {
+    if (!src) {
+      set(idle)
+      return
+    }
+    const known = cache.get(src)
+    if (known) {
+      set(known)
+      return
+    }
+    const image = new Image()
+    image.onload = () => {
+      try {
+        const p = palette(image)
+        if (cache.size >= 80) cache.delete(cache.keys().next().value!)
+        cache.set(src, p)
+        set(p)
+      } catch {
+        set(idle)
+      }
+    }
+    image.onerror = () => set(idle)
+    image.src = src
+    return () => {
+      image.onload = image.onerror = null
+    }
+  }, [src])
+  return { '--accent': value.accent, '--shade': value.shade, '--glow': value.glow } as CSSProperties
+}

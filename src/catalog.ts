@@ -1,0 +1,212 @@
+export type Quality = {
+  codec: string
+  bits?: number
+  hz?: number
+  kbps?: number
+  reported?: boolean
+  duration?: number
+}
+export type Track = Quality & { name: string; url: string; bytes: number; file: string }
+export type Album = { name: string; artist: string; cover?: string; tracks: Track[] }
+export type Release = Quality & {
+  id: string
+  title: string
+  name: string
+  artist: string
+  tracker: string
+  seeds: number
+  peers: number
+  size: number
+  date: string
+  source?: string
+  albums: Album[]
+  demo?: boolean
+}
+export type TorrentFile = { id: number; path: string; length: number }
+export type Torrent = { hash: string; torrent_size?: number; file_stats?: TorrentFile[] }
+export type Candidate = Omit<Release, 'albums' | 'id'> & { link: string }
+export const formats = ['FLAC', 'ALAC', 'WAV', 'MP3', 'DSD', 'WV', 'APE', 'AAC', 'M4A', 'OGG', 'OPUS', 'AIFF']
+export const lossless = ['FLAC', 'ALAC', 'WAV', 'DSD', 'APE', 'AIFF']
+export const sorts = ['По сидам', 'По качеству', 'По размеру'] as const
+export type Sort = (typeof sorts)[number]
+export type Filter = { sort: Sort; codec: string; lossless: boolean }
+export const defaults: Filter = { sort: sorts[0], codec: '', lossless: false }
+export const emptyCover = '/volna.svg'
+
+const byExt: Record<string, string> = {
+  flac: 'FLAC',
+  alac: 'ALAC',
+  m4a: 'M4A',
+  wav: 'WAV',
+  mp3: 'MP3',
+  dff: 'DSD',
+  dsf: 'DSD',
+  wv: 'WV',
+  ape: 'APE',
+  aac: 'AAC',
+  ogg: 'OGG',
+  opus: 'OPUS',
+  aiff: 'AIFF',
+  aif: 'AIFF',
+}
+const imageTag =
+  /(?:\bimage(?:s)?\b|\bcue\b|\b(?:full|continuous)[ ._-]*(?:album|mix)\b|\biso\b|whole\s*(?:disc|album)|single\s*(?:file|track)|one\s*file|образ(?:ом|ы)?(?:\s|$|[\],+.)])|(?:одн(?:им|ого)|1)\s*(?:аудио)?файл|сплошн|единым|не\s*разбит|целиком)/i
+const imageFile =
+  /^(?:(?:cd|disc|disk|диск|side|сторона)[ ._-]*[a-zа-я\d]*|album|tracks|full[ ._-]*album|[ab])$/i
+export function safeTitle(title: string) {
+  return !imageTag.test(title.replaceAll('_', ' '))
+}
+
+export function quality(label: string): Partial<Quality> {
+  const hz = label.match(
+    /(?:\b(?:16|24|32)\s*(?:-?\s*(?:bit|бит))?\s*[/_-]\s*|\b)(44[.,]1|48|88[.,]2|96|176[.,]4|192|352[.,]8|384)(?=\s*(?:k|к)|\b)/i,
+  )
+  const bits = label.match(/\b(16|24|32)\s*(?=-?\s*(?:bit|бит)|[/_-]\s*\d)/i)
+  const kbps = label.match(/\b(\d{2,5})\s*(?:kbps|kbit|kb\/s|кбит)/i)
+  return {
+    ...(bits && { bits: +bits[1] }),
+    ...(hz &&
+      (bits || /(?:khz|кгц)/i.test(label)) && { hz: Math.round(Number(hz[1].replace(',', '.')) * 1000) }),
+    ...(kbps && { kbps: +kbps[1] }),
+  }
+}
+function clean(s: string) {
+  return s
+    .replace(/\[[^\]]*]|\([^)]*\)/g, ' ')
+    .replace(/^(?:19|20)\d\d\s*[-. ]*/, '')
+    .replace(
+      /[\s,./_-]+(?:flac|mp3|alac|wav|dsd|web|cd-?rip|vinyl-?rip|tracks|потреково|(?:16|24|32)[-/ ]).*$/i,
+      '',
+    )
+    .replaceAll('_', ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function describe(raw: string) {
+  const title = raw.replace(/^\s*(?:\[[^\]]*]|\([^)]*\))\s*/g, '')
+  const [first, ...tail] = title.split(/\s+[–—-]\s+/)
+  const source = /vinyl|винил/i.test(raw)
+    ? 'Vinyl-Rip'
+    : /\bcd(?:-?rip)?\b/i.test(raw)
+      ? 'CD-Rip'
+      : /\bweb\b/i.test(raw)
+        ? 'WEB'
+        : undefined
+  return {
+    title: raw,
+    artist: tail.length ? clean(first) : '',
+    name: clean(tail.join(' - ') || first) || title,
+    source,
+    codec: raw.match(/\b(flac|alac|mp3|wav|dsd|aac|ape|wv)\b/i)?.[1].toUpperCase() ?? '',
+    ...quality(raw),
+  }
+}
+
+// Never infer torrent indices from the filtered or sorted position.
+export function inspect(hit: Candidate, torrent: Torrent, base: string): Release | null {
+  if (!safeTitle(hit.title) || !torrent.hash || !torrent.file_stats?.length) return null
+  const groups = new Map<string, Track[]>()
+  const ids = new Set<number>()
+  for (const f of torrent.file_stats) {
+    const path = f.path.replaceAll('\\', '/')
+    if (/\.(cue|iso|nrg|img|cue\.txt)$/i.test(path)) return null
+    const ext = path.split('.').at(-1)?.toLowerCase() || ''
+    const codec = byExt[ext]
+    if (typeof codec !== 'string') continue
+    const folder = path.slice(0, path.lastIndexOf('/') + 1).replace(/\/$/, '')
+    const file = path.split('/').at(-1)!
+    const stem = file.slice(0, -ext.length - 1)
+    if (
+      !safeTitle(path) ||
+      imageFile.test(stem) ||
+      /(?:^|[\s._-])(?:cd|disc|disk|диск|side|сторона)[ ._-]*[a-zа-я\d]{1,3}$/i.test(stem) ||
+      !Number.isInteger(f.id) ||
+      f.id <= 0 ||
+      !(f.length > 0)
+    )
+      return null
+    if (ids.has(f.id)) return null
+    ids.add(f.id)
+    const tracks = groups.get(folder) || []
+    const info = quality(folder)
+    tracks.push({
+      file,
+      name: stem.replace(/^\d{1,3}\s*[.)_-]\s*/, '').replaceAll('_', ' ') || stem,
+      bytes: f.length,
+      codec: codec === 'M4A' && hit.codec === 'ALAC' ? 'ALAC' : codec,
+      bits: info.bits ?? hit.bits,
+      hz: info.hz ?? hit.hz,
+      kbps: info.kbps ?? hit.kbps,
+      reported: true,
+      url:
+        base +
+        '/stream/' +
+        encodeURIComponent(file) +
+        '?link=' +
+        encodeURIComponent(torrent.hash) +
+        '&index=' +
+        f.id +
+        '&play',
+    })
+    groups.set(folder, tracks)
+  }
+  if (!groups.size) return null
+  const albums: Album[] = []
+  const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
+  for (const [path, tracks] of groups) {
+    if (tracks.length < 2) return null
+    tracks.sort((a, b) => collator.compare(a.file, b.file))
+    const folder = path.split('/').at(-1) || ''
+    const name = groups.size === 1 ? hit.name : clean(folder) || folder
+    albums.push({ name, artist: hit.artist, tracks })
+  }
+  albums.sort((a, b) => collator.compare(a.name, b.name))
+  const { link: _link, ...metadata } = hit
+  return {
+    ...metadata,
+    albums,
+    reported: true,
+    id: torrent.hash,
+    size: torrent.torrent_size || hit.size,
+    codec: [...new Set(albums.flatMap((a) => a.tracks.map((t) => t.codec)))].join(' / '),
+  }
+}
+
+export function average(tracks: Quality[]) {
+  if (!tracks.length || !tracks.every((t) => t.duration && t.kbps)) return undefined
+  const total = tracks.reduce((n, t) => n + t.duration!, 0)
+  return Math.round(tracks.reduce((n, t) => n + t.duration! * t.kbps!, 0) / total)
+}
+export function select(items: Release[], filter: Filter, query = '') {
+  const rank = (r: Release) =>
+    filter.sort === 'По сидам'
+      ? r.seeds
+      : filter.sort === 'По размеру'
+        ? r.size
+        : r.codec === 'DSD'
+          ? 10000000
+          : lossless.includes(r.codec)
+            ? (r.bits || 16) * (r.hz || 44100)
+            : r.kbps || 0
+  return items
+    .filter(
+      (r) =>
+        (!filter.lossless || r.codec.split(' / ').every((c) => lossless.includes(c))) &&
+        (!filter.codec || r.codec.split(' / ').includes(filter.codec)) &&
+        [r.title, r.artist, r.name, r.tracker, r.codec, ...r.albums.map((a) => a.name)]
+          .join(' ')
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => rank(b) - rank(a) || b.seeds - a.seeds)
+}
+export const sizeText = (n: number) =>
+  n >= 2 ** 30 ? +(n / 2 ** 30).toFixed(2) + ' ГБ' : n ? Math.round(n / 2 ** 20) + ' МБ' : '—'
+export const freq = (n?: number) => (n ? n / 1000 + ' kHz' : '')
+export const resolution = (q: Quality) => [q.bits && q.bits + '-bit', freq(q.hz)].filter(Boolean).join(' / ')
+export const rateText = (q: Quality) =>
+  q.kbps ? (q.reported ? '≈ ' : '') + Math.round(q.kbps) + ' кбит/с' : '—'
+export function time(n = 0) {
+  return Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
+}
