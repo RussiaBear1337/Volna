@@ -27,12 +27,23 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public class OfflineTest {
+    // The test runner has no hardware GPU. Use Android's software layer for these
+    // persistence tests and let Chromium run normally in production.
+    private static void prepare(ActivityScenario<MainActivity> app) {
+        app.onActivity(
+                a ->
+                        a.getBridge()
+                                .getWebView()
+                                .setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null));
+    }
+
     private static String evaluate(ActivityScenario<MainActivity> app, String script)
             throws Exception {
+        android.util.Log.i("VolnaTest", script.substring(0, Math.min(script.length(), 88)));
         CompletableFuture<String> answer = new CompletableFuture<>();
         app.onActivity(
                 a -> a.getBridge().getWebView().evaluateJavascript(script, answer::complete));
-        return String.valueOf(new JSONTokener(answer.get(10, TimeUnit.SECONDS)).nextValue());
+        return String.valueOf(new JSONTokener(answer.get(25, TimeUnit.SECONDS)).nextValue());
     }
 
     private static void waitForPage(ActivityScenario<MainActivity> app, String expression)
@@ -105,9 +116,16 @@ public class OfflineTest {
     @Test
     public void saveLike() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+            prepare(app);
             waitForPage(app, "document.querySelector('nav')");
             evaluate(app, "document.querySelector('nav button:last-child').click();true");
             waitForPage(app, "document.querySelector('.settings .mode-toggle')");
+            // Persist an explicit static theme and surface across the flavor change.
+            evaluate(
+                    app,
+                    "document.querySelector('[aria-label=Коралловый]').click();Array.from(document.querySelectorAll('.segmented"
+                        + " button')).find(e=>e.textContent==='OLED').click();true");
+            waitForPage(app, "document.querySelector('.app[data-mode=static][data-surface=oled]')");
             evaluate(app, "document.querySelector('.settings .mode-toggle').click();true");
             waitForPage(app, "document.querySelector('.settings [aria-checked=true]')");
             evaluate(app, "document.querySelector('.settings .primary').click();true");
@@ -124,7 +142,9 @@ public class OfflineTest {
     @Test
     public void collectionSurvivedUpgrade() throws Exception {
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+            prepare(app);
             waitForPage(app, "document.querySelector('nav')");
+            waitForPage(app, "document.querySelector('.app[data-mode=static][data-surface=oled]')");
             evaluate(app, "document.querySelector('nav button:nth-child(3)').click();true");
             waitForPage(app, "document.querySelector('.saved-card h2')?.textContent==='Tidal'");
         }
@@ -136,6 +156,7 @@ public class OfflineTest {
         String temp = "volna-test-" + System.currentTimeMillis() + ".part";
         Uri saved = null;
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+            prepare(app);
             long deadline = SystemClock.elapsedRealtime() + 30000;
             while (!evaluate(
                             app,
@@ -166,9 +187,9 @@ public class OfflineTest {
                     OutputStream out = client.getOutputStream();
                     out.write(
                             ("HTTP/1.1 200 OK\r\n"
-                                 + "Content-Type: audio/mpeg\r\n"
-                                 + "Content-Length: 721964\r\n"
-                                 + "Connection: close\r\n\r\n")
+                                            + "Content-Type: audio/mpeg\r\n"
+                                            + "Content-Length: 721964\r\n"
+                                            + "Connection: close\r\n\r\n")
                                     .getBytes());
                     byte[] buf = new byte[16384];
                     int n;
