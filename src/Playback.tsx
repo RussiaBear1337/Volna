@@ -1,3 +1,10 @@
+import { artFor } from './ambient'
+import { useShelf, findSong } from './collection'
+import { CastButton } from './Cast'
+import { TrackMenu } from './Playlists'
+import { Lyrics } from './Lyrics'
+import { Captions } from 'lucide-react'
+import { qualityName } from './surround'
 import {
   ChevronDown,
   ChevronUp,
@@ -13,7 +20,9 @@ import {
 } from 'lucide-react'
 import { useState, type CSSProperties } from 'react'
 import { type Player } from './player'
-import { emptyCover, freq, rateText, time } from './catalog'
+import { freq, rateText, time } from './catalog'
+import { Like, SaveFile } from './CollectionView'
+import { itemFromAlbum } from './collection'
 import { useColors } from './theme'
 
 export function PlayIcon({ active = false, busy = false, size = 18 }) {
@@ -70,12 +79,13 @@ export function MiniPlayer({ p, expand }: { p: Player; expand: () => void }) {
         onClick={expand}
         aria-label="Открыть плеер"
       >
-        <img src={p.album.cover || emptyCover} alt="" />
+        <img src={p.track.art || artFor(p.album)} alt="" />
         <span className="min-w-0">
           <b className="block truncate">{p.track.name}</b>
-          <span className="block truncate">{p.album.artist || p.album.name}</span>
+          <span className="block truncate">{p.track.artist || p.album.artist || p.album.name}</span>
         </span>
       </button>
+      <CastButton />
       <Controls p={p} />
       <Timeline p={p} />
       <div className="volume flex items-center gap-2">
@@ -108,8 +118,16 @@ export function MiniPlayer({ p, expand }: { p: Player; expand: () => void }) {
 }
 export function FullPlayer({ p, close, closing }: { p: Player; close: () => void; closing: boolean }) {
   const [list, setList] = useState(false)
-  const colors = useColors(p.album?.cover)
+  const shelf = useShelf()
+  const [lyrics, setLyrics] = useState(false)
+  const colors = useColors(p.track?.art || (p.album && artFor(p.album)))
   if (!p.album || !p.track) return null
+  const r = p.album.origin ? itemFromAlbum(p.album) : undefined
+  const current = p.track.ref
+    ? findSong(shelf.records, p.track.ref)
+    : r
+      ? { r, a: p.album, t: p.track }
+      : undefined
   return (
     <section
       className={'full-player' + (closing ? ' closing' : '')}
@@ -120,48 +138,90 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
     >
       <div className="visualizer" />
       <div className="player-panel">
-        <div className="flex items-center justify-between gap-4">
+        <div className="player-header">
           <button className="icon" aria-label="Свернуть" onClick={close}>
             <ChevronDown />
           </button>
-          <span className="truncate font-bold">{list ? 'Очередь' : p.album.name}</span>
+          <span className="truncate font-bold">
+            {list ? 'Очередь' : lyrics ? 'Текст песни' : p.track.albumName || p.album.name}
+          </span>
+          <CastButton />
           <button
             className={'icon ' + (list ? 'on' : '')}
             aria-label="Очередь"
-            onClick={() => setList(!list)}
+            onClick={() => {
+              setLyrics(false)
+              setList(!list)
+            }}
           >
             <ListMusic />
           </button>
         </div>
-        {list ? (
+        {lyrics ? (
+          <Lyrics p={p} />
+        ) : list ? (
           <div className="queue">
+            {r && (
+              <div className="queue-album">
+                <Like r={r} />
+                <span>Раздача</span>
+                <Like r={r} a={p.album} />
+                <span>Альбом</span>
+                <SaveFile r={r} a={p.album} />
+              </div>
+            )}
             {p.album.tracks.map((t, i) => (
-              <button
-                className={p.index === i ? 'on' : ''}
-                key={t.url}
-                onClick={() => {
-                  if (p.index === i) p.toggle()
-                  else void p.start(p.album!, i)
-                }}
-              >
-                <span>{i + 1}</span>
-                <b className="truncate">{t.name}</b>
-                <PlayIcon active={p.index === i && p.playing} />
-              </button>
+              <div key={t.url} className="queue-track">
+                <button
+                  className={p.index === i ? 'on' : ''}
+                  onClick={() => {
+                    if (p.index === i) p.toggle()
+                    else void p.start(p.album!, i)
+                  }}
+                >
+                  <span>{i + 1}</span>
+                  <b className="truncate">{t.name}</b>
+                  <PlayIcon active={p.index === i && p.playing} />
+                </button>
+                {r && (
+                  <>
+                    <Like r={r} a={p.album} t={t} />
+                    <TrackMenu r={r} a={p.album!} t={t} />
+                  </>
+                )}
+              </div>
             ))}
           </div>
         ) : (
-          <img className="player-art" src={p.album.cover || emptyCover} alt={p.album.name} />
+          <img className="player-art" src={p.track.art || artFor(p.album)} alt={p.album.name} />
         )}
         <div className="text-center">
           <h2 className="truncate">{p.track.name}</h2>
-          <p>{p.album.artist}</p>
+          <p className="truncate">{p.track.artist || p.album.artist}</p>
           <div className="specs">
-            {[p.info.codec, rateText(p.info), freq(p.info.hz)].filter(Boolean).join('   ·   ')}
+            {[qualityName(p.info), rateText(p.info), freq(p.info.hz)].filter(Boolean).join(' • ')}
           </div>
         </div>
         <Timeline p={p} />
-        <Controls p={p} />
+        <div className="deck">
+          {current ? <Like {...current} /> : <span />}
+          <Controls p={p} />
+          {current ? <TrackMenu {...current} /> : <span />}
+        </div>
+        <div className="player-links">
+          <button
+            className={'inline-action ' + (lyrics ? 'on' : '')}
+            aria-pressed={lyrics}
+            onClick={() => {
+              setList(false)
+              setLyrics(!lyrics)
+            }}
+          >
+            <Captions size={18} />
+            Текст песни
+          </button>
+          {current && !current.r.demo && <SaveFile {...current} caption />}
+        </div>
         {p.error && <p className="error">{p.error}</p>}
       </div>
     </section>

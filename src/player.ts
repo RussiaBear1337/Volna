@@ -1,23 +1,13 @@
+import { artFor } from './ambient'
 import { service, type Status, type Action } from './bridge'
 import { useEffect, useRef, useState } from 'react'
 import { native } from './api'
-import { type Album, type Quality } from './catalog'
+import { type Album, type Quality, type Release } from './catalog'
 import { demo } from './demo'
 
 const idle: Status = { index: 0, playing: false, loading: false, position: 0, error: '', token: '' }
-function label(codec: string) {
-  const aliases: Record<string, string> = {
-    mpga: 'MP3',
-    mp3: 'MP3',
-    araw: 'PCM',
-    mp4a: 'AAC',
-    alac: 'ALAC',
-    flac: 'FLAC',
-    dsd: 'DSD',
-  }
-  return aliases[codec.toLowerCase()] ?? codec.toUpperCase()
-}
-export function usePlayer(isDemo: boolean) {
+import { codecTag } from './quality'
+export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
   const [status, set] = useState<Status>(idle)
   const [volume, setVolume] = useState(1)
   const [audio] = useState(() => new Audio())
@@ -31,7 +21,9 @@ export function usePlayer(isDemo: boolean) {
     status.kbps ||
     (track && duration ? (track.bytes * 8) / duration / 1000 : undefined)
   const info: Quality = {
-    codec: label(status.codec || track?.codec || ''),
+    tags: track?.tags,
+    channels: status.channels || track?.channels,
+    codec: codecTag(status.codec, track?.codec),
     hz: status.hz || track?.hz,
     kbps,
     duration,
@@ -41,6 +33,7 @@ export function usePlayer(isDemo: boolean) {
     set((s) => ({ ...s, playing: false, loading: false, error: message }))
   }
   async function start(album: Album, index: number, offset = 0) {
+    album = localize(album)
     const id = String(Date.now()) + '-' + index
     token.current = id
     set({ ...idle, album, index, loading: true, token: id, position: offset })
@@ -196,9 +189,9 @@ export function usePlayer(isDemo: boolean) {
       album && track
         ? new MediaMetadata({
             title: track.name,
-            artist: album.artist,
-            album: album.name,
-            artwork: album.cover ? [{ src: album.cover }] : [],
+            artist: track.artist || album.artist,
+            album: track.albumName || album.name,
+            artwork: [{ src: track.art || artFor(album) }],
           })
         : null
   }, [album?.name, album?.cover, album?.artist, track?.name])
@@ -206,12 +199,18 @@ export function usePlayer(isDemo: boolean) {
     if (!native && 'mediaSession' in navigator)
       navigator.mediaSession.playbackState = status.playing ? 'playing' : 'paused'
   }, [status.playing])
+  function refreshMetadata(r: Release) {
+    if (album?.origin?.id !== r.id || !track) return
+    const newer = r.albums.find((a) => a.tracks[0].url === album.tracks[0].url)
+    if (!newer) return
+    set((old) => (old.album === album ? { ...old, album: localize(newer) } : old))
+  }
   const same = (a: Album, i: number) =>
     a.name === album?.name &&
     a.artist === album.artist &&
     a.tracks[i]?.url === track?.url &&
     status.index === i
   const toggle = () => command(status.playing || status.loading ? 'pause' : 'play')
-  return { ...status, album, track, duration, volume, info, start, command, same, toggle }
+  return { ...status, refreshMetadata, album, track, duration, volume, info, start, command, same, toggle }
 }
 export type Player = ReturnType<typeof usePlayer>

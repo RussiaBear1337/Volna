@@ -1,5 +1,6 @@
+import { swarm } from './surround'
 import { native, request } from './http'
-import { publicSearch } from './publicSearch'
+import { publicSearch, canonicalHash, searchTimeout, type Region } from './publicSearch'
 export { native } from './http'
 import { service } from './bridge'
 import {
@@ -14,6 +15,8 @@ import {
 } from './catalog'
 
 export interface Config {
+  region: Region
+  proxy: string
   demo: boolean
   provider: 'auto' | 'Jackett' | 'Prowlarr'
   indexer: string
@@ -21,6 +24,8 @@ export interface Config {
   key: string
 }
 export const initial: Config = {
+  region: 'ru',
+  proxy: '',
   demo: false,
   provider: 'auto',
   indexer: '',
@@ -29,6 +34,8 @@ export const initial: Config = {
 }
 export function restoreConfig(config: Config): Config {
   const values = { ...initial, ...config }
+  if (values.region !== 'global') values.region = 'ru'
+  if (typeof values.proxy !== 'string') values.proxy = ''
   if (!values.torr?.trim()) values.torr = initial.torr
   if (!values.key?.trim() || !values.indexer?.trim() || !['Jackett', 'Prowlarr'].includes(values.provider))
     values.provider = 'auto'
@@ -83,24 +90,21 @@ export function candidate(item: Hit, config: Config): Candidate | null {
     }
   }
   const date = new Date(String(item.PublishDate || item.publishDate || ''))
-  const seeds = Number(item.Seeders ?? item.seeders) || 0
+  const seeds = swarm(item.Seeders ?? item.seeders)
   return {
     ...describe(title),
     link,
     seeds,
-    size: Number(item.Size ?? item.size) || 0,
+    size: Math.max(0, Number(item.Size ?? item.size) || 0),
     tracker: String(item.Tracker || item.indexer || config.provider),
-    peers: Math.max(
-      0,
-      Number(item.Leechers ?? item.leechers ?? Number(item.Peers ?? item.peers) - seeds) || 0,
-    ),
+    peers: Math.max(0, swarm(item.Leechers ?? item.leechers ?? Number(item.Peers ?? item.peers) - seeds)),
     date: isNaN(+date) ? '—' : date.toLocaleDateString('ru-RU'),
   }
 }
 
 class ConnectionError extends Error {}
 
-async function verify(hit: Candidate, base: string, signal: AbortSignal) {
+export async function verify(hit: Candidate, base: string, signal: AbortSignal) {
   async function post(body: object) {
     try {
       return await request<Torrent>(base + '/torrents', signal, {}, body)
@@ -122,72 +126,78 @@ async function verify(hit: Candidate, base: string, signal: AbortSignal) {
   return inspect(hit, info, base)
 }
 
-async function findCandidates(config: Config, query: string, signal: AbortSignal) {
-  if (config.provider === 'auto') return publicSearch(query, signal)
-  const { url, headers } = searchParams(config, query)
-  const data = await request<Hit[] | { Results: Hit[] }>(url, signal, headers)
-  const rows = Array.isArray(data) ? data : data.Results
-  if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
-  const candidates = rows
-    .map((r) => candidate(r, config))
-    .filter((h): h is Candidate => !!h)
-    .sort((a, b) => b.seeds - a.seeds)
-  return { candidates, unavailable: [] as string[] }
+async function findCandidates(
+  config: Config,
+  query: string,
+  signal: AbortSignal,
+  publish: (hits: Candidate[]) => void,
+  surround = false,
+) {
+  const extra =
+    config.provider === 'auto'
+      ? undefined
+      : {
+          name: config.provider,
+          privateResult: (row: Hit) => candidate(row, config),
+          async read() {
+            const { url, headers } = searchParams(config, query)
+            const data = await request<Hit[] | { Results: Hit[] }>(
+              url,
+              signal,
+              headers,
+              undefined,
+              false,
+              searchTimeout,
+            )
+            const rows = Array.isArray(data) ? data : data.Results
+            if (!Array.isArray(rows)) throw Error('Неверный ответ индексатора')
+            return rows
+          },
+        }
+  return publicSearch(query, signal, publish, { region: config.region, proxy: config.proxy, extra, surround })
 }
 
+export function preview(hit: Candidate): Release {
+  const hash = hit.hash || canonicalHash(hit.link)
+  return {
+    ...hit,
+    id: hash?.toLowerCase() || JSON.stringify([hit.tracker, hit.title, hit.size]),
+    reported: true,
+    albums: [],
+  }
+}
+
+// Searching never registers a torrent. File validation belongs to opening or playing a card.
 export async function search(
   config: Config,
   query: string,
   signal: AbortSignal,
-  onRelease: (result: Release) => void,
-  onProgress: (done: number, total: number, failed: number) => void,
+  onBatch: (items: Release[]) => void = () => {},
+  surround = false,
 ) {
-  const { candidates, unavailable } = await findCandidates(config, query, signal)
-  signal.throwIfAborted()
-  const seen = new Set<string>()
-  const pending = candidates.filter((h) => !seen.has(h.link) && seen.add(h.link))
-  const total = pending.length
-  let done = 0,
-    failed = 0,
-    offline = false
-  onProgress(done, total, failed)
-  async function worker() {
-    while (pending.length && !signal.aborted && !offline) {
-      const hit = pending.shift()!
-      try {
-        const r = await verify(hit, config.torr, signal)
-        if (r && !signal.aborted) onRelease(r)
-      } catch (error) {
-        signal.throwIfAborted()
-        failed++
-        // A missing local server should not trigger dozens of identical requests.
-        if (error instanceof ConnectionError) offline = true
-      }
-      if (!signal.aborted) onProgress(++done, total, failed)
-    }
+  function batch(hits: Candidate[]) {
+    signal.throwIfAborted()
+    const seen = new Set<string>()
+    const cards = hits.map(preview).filter((r) => !seen.has(r.id) && seen.add(r.id))
+    onBatch(cards)
+    return cards
   }
-  await Promise.all([worker(), worker(), worker()])
-  signal.throwIfAborted()
-  return { offline, unavailable, total, failed }
+  const { candidates, unavailable } = await findCandidates(config, query, signal, batch, surround)
+  return { items: batch(candidates), unavailable }
 }
 
-const art = new Map<string, string>()
-export async function artwork(artist: string, name: string, signal: AbortSignal) {
-  const query = [artist, name].filter(Boolean).join(' ')
-  if (art.has(query)) return art.get(query)
-  for (const term of [query, artist].filter(Boolean)) {
-    const data = await request<{ data: { cover_big: string }[] }>(
-      'https://api.deezer.com/search/album?limit=1&q=' + encodeURIComponent(term),
-      signal,
-    )
-    const cover = data.data?.[0]?.cover_big
-    if (!cover || !/^https:\/\/[a-z0-9.-]+\.dzcdn\.net\//i.test(cover)) continue
-    const base64 = await request<string>(cover, signal, {}, undefined, true)
-    const src = 'data:image/jpeg;base64,' + base64
-    if (art.size >= 50) art.delete(art.keys().next().value!)
-    art.set(query, src)
-    return src
+export async function resolveRelease(card: Release, base: string, signal: AbortSignal) {
+  if (card.demo || !card.link) return card
+  const { id, albums, cover, link, ...meta } = card
+  const verified = await verify({ ...meta, link }, base, signal)
+  signal.throwIfAborted()
+  if (!verified) return null
+  for (const a of verified.albums) {
+    a.cover =
+      albums.find((previous) => previous.name === a.name)?.cover ||
+      (verified.albums.length === 1 ? cover : undefined)
   }
+  return { ...verified, id, hash: canonicalHash(verified.id) ?? verified.hash, link, cover }
 }
 
 const limit = 65536
@@ -269,6 +279,7 @@ export async function probe(t: Track, signal: AbortSignal): Promise<Partial<Qual
   return {
     ...(duration && { duration }),
     ...(kbps && { kbps, reported: false }),
+    ...(f.numberOfChannels && { channels: f.numberOfChannels }),
     ...(f.bitsPerSample && { bits: f.bitsPerSample }),
     ...(f.sampleRate && { hz: f.sampleRate }),
     ...(/^(M4A|ALAC)$/.test(t.codec) &&

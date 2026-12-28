@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, restoreConfig, search } from '../src/api'
+import { initial, restoreConfig, resolveRelease, search } from '../src/api'
 import { combinePublic, publicSearch, publicUrls } from '../src/publicSearch'
 import { select, defaults, type Release } from '../src/catalog'
 import { readFile } from 'node:fs/promises'
@@ -40,7 +40,7 @@ test('fresh install uses auto with local TorrServe and no API key; explicit pref
 
 test('home searches both music formats and preserves Unicode, plus and ampersands in queries', () => {
   const text = 'Волна + & #1'
-  for (const [source, url] of Object.entries(publicUrls(text))) {
+  for (const [source, url] of Object.entries(publicUrls(text, 'global'))) {
     const u = new URL(url)
     assert.equal(u.protocol, 'https:')
     assert.equal(u.searchParams.get('q'), text)
@@ -99,23 +99,25 @@ test('public search never sends Jackett credentials and tolerates a failed provi
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url)
-    assert.deepEqual(opts.headers, {})
+    assert.equal(new Headers(opts.headers).has('X-Api-Key'), false)
     if (url.includes('apibay.org')) return new Response('offline', { status: 503 })
     return Response.json({ torrents: [csv], next: 123 })
   })
-  const hits = await publicSearch('Море', new AbortController().signal)
-  assert.equal(calls.length, 2)
+  const hits = await publicSearch('Море', new AbortController().signal, undefined, { region: 'global' })
+  assert.equal(calls.length, 8)
   assert.equal(hits.candidates[0].title, csv.name)
   assert.deepEqual(hits.unavailable, ['APIBay'])
 })
 
-test('a search verifies the tree, suppresses cue and image torrents and preserves TorrServe indexes', async (ctx) => {
+test('clicking a result verifies the tree and suppresses cue and image torrents', async (ctx) => {
   const result: Release[] = []
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     assert.ok(!JSON.stringify([url, opts]).includes('private'))
-    if (url.includes('apibay.org')) return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
+    if (url.includes('thepiratebay.zone'))
+      return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
     if (url.includes('torrents-csv.com')) return Response.json({ torrents: [csv] })
+    if (url.startsWith('https://')) return Response.json([])
     assert.equal(url, initial.torr + '/torrents')
     const body = JSON.parse(opts.body as string)
     assert.equal(body.action, 'add')
@@ -126,13 +128,17 @@ test('a search verifies the tree, suppresses cue and image torrents and preserve
       hash === a ? ['01.flac', '02.flac'] : hash === b ? ['01.mp3', '02.mp3', 'full.CUE'] : ['entire.flac']
     return Response.json({ hash, file_stats: paths.map((path, i) => ({ path, id: i + 4, length: 1024 })) })
   })
-  await search(
-    { ...initial, key: 'private', indexer: 'http://private' },
-    'Demo',
-    new AbortController().signal,
-    (r) => result.push(r),
-    () => {},
+  const signal = new AbortController().signal
+  const { items } = await search({ ...initial, key: 'private', indexer: 'http://private' }, 'Demo', signal)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(
+    items.map((item) => item.id),
+    [c, a, b],
   )
+  for (const item of items) {
+    const checked = await resolveRelease(item, initial.torr, signal)
+    if (checked) result.push(checked)
+  }
   assert.deepEqual(calls, [c, a, b])
   assert.deepEqual(
     select(result, defaults).map((r) => r.id),
@@ -140,29 +146,24 @@ test('a search verifies the tree, suppresses cue and image torrents and preserve
   )
   assert.match(result[0].albums[0].tracks[0].url, /index=4&play$/)
 })
-test('unreachable TorrServe is different from empty results; no unverifiable cards are shown', async (ctx) => {
+test('unreachable TorrServe does not block the search list', async (ctx) => {
   const results: Release[] = []
   let requests = 0
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url.includes('apibay.org'))
+    if (url.includes('thepiratebay.zone'))
       return Response.json(
         Array.from({ length: 10 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
-    if (url.includes('torrents-csv.com')) return Response.json([])
+    if (url.startsWith('https://')) return Response.json([])
     requests++
     throw new TypeError('Network unavailable')
   })
-  const report = await search(
-    initial,
-    'demo',
-    new AbortController().signal,
-    (r) => results.push(r),
-    () => {},
-  )
-  assert.equal(report.offline, true)
-  assert.equal(report.total, 10)
-  assert.ok(requests <= 3)
-  assert.deepEqual(results, [])
+  const signal = new AbortController().signal
+  const { items } = await search(initial, 'demo', signal)
+  assert.equal(items.length, 10)
+  assert.equal(requests, 0)
+  await assert.rejects(resolveRelease(items[0], initial.torr, signal), /TorrServe/)
+  assert.equal(requests, 1)
 })
 
 test('cancellation and complete outage do not publish stale results', async (ctx) => {
@@ -196,11 +197,11 @@ test('both Android launcher icons use only the three base vector drawables', asy
 test('one rejected magnet does not stop the remaining file checks', async (ctx) => {
   const results: Release[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
-    if (url.includes('apibay.org'))
+    if (url.includes('thepiratebay.zone'))
       return Response.json(
         Array.from({ length: 5 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
-    if (url.includes('torrents-csv.com')) return Response.json([])
+    if (url.startsWith('https://')) return Response.json([])
     const hash = new URL(JSON.parse(opts.body as string).link).searchParams.get('xt')!.split(':').at(-1)!
     if (!hash.startsWith('4')) return new Response(null, { status: 400 })
     return Response.json({
@@ -211,15 +212,8 @@ test('one rejected magnet does not stop the remaining file checks', async (ctx) 
       ],
     })
   })
-  const report = await search(
-    initial,
-    'demo',
-    new AbortController().signal,
-    (r) => results.push(r),
-    () => {},
-  )
-  assert.equal(report.offline, false)
-  assert.equal(report.failed, 4)
-  assert.equal(results.length, 1)
-  assert.ok(results[0].id.startsWith('4'))
+  const signal = new AbortController().signal
+  const { items } = await search(initial, 'demo', signal)
+  await assert.rejects(resolveRelease(items[0], initial.torr, signal), /400/)
+  assert.ok(await resolveRelease(items[4], initial.torr, signal))
 })

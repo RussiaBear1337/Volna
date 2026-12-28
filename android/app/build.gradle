@@ -7,8 +7,9 @@ android {
         applicationId "com.volna.music"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.1.1"
+        versionCode 140000 + (System.getenv("VOLNA_BUILD_NUMBER") ?: "0").toInteger()
+        versionName "1.4.0"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +17,34 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    flavorDimensions += 'edition'
+    productFlavors {
+        lite {
+            dimension 'edition'
+            resValue 'string', 'app_name', 'Volna Lite'
+        }
+        full {
+            dimension 'edition'
+            resValue 'string', 'app_name', 'Volna Full'
+        }
+    }
+    buildFeatures { buildConfig true }
     packaging { jniLibs { useLegacyPackaging = true } }
+    signingConfigs {
+        volnaDebug {
+            storeFile file('volna-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
     buildTypes {
+        debug {
+            // The disposable emulator build must never become an installable update artifact.
+            if (System.getenv('VOLNA_EMULATOR_ONLY') != 'true') {
+                signingConfig signingConfigs.volnaDebug
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -32,6 +59,10 @@ repositories {
 }
 
 dependencies {
+    fullImplementation 'com.antonkarpenko:ffmpeg-kit-min:3.0.1'
+    implementation 'com.google.android.gms:play-services-cast-framework:22.2.0'
+    implementation 'androidx.mediarouter:mediarouter:1.8.1'
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'org.videolan.android:libvlc-all:3.6.5'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"

@@ -32,6 +32,12 @@ public class AudioService extends Service {
     private static final String CHANNEL = "volna_playback";
     private static final int NOTICE = 17;
     private final ExecutorService preload = Executors.newSingleThreadExecutor();
+    private ParcelFileDescriptor localTrack;
+    private void closeLocal() {
+        if (localTrack == null) return;
+        try { localTrack.close(); } catch(IOException ignored) {}
+        localTrack = null;
+    }
     private LibVLC vlc;
     private MediaPlayer player;
     private MediaSession session;
@@ -133,14 +139,25 @@ public class AudioService extends Service {
 
     private void open(int position) {
         index = position;
+        if(album.optBoolean("playlist")) art=cover(track().optString("art"));
         startOffset = 0;
         error = "";
         ended = interrupted = playing = false;
         loading = true;
         publish();
         player.stop();
+        closeLocal();
         String url = track().optString("url");
         try {
+            String saved = track().optString("local");
+            if (!saved.isEmpty()) {
+                localTrack = MusicStore.open(this, saved);
+                Media media = new Media(vlc, localTrack.getFileDescriptor());
+                player.setMedia(media);
+                media.release();
+                resume();
+                return;
+            }
             Uri uri;
             if (url.matches("/demo/[0-2]\\.mp3")) {
                 File local = new File(getCacheDir(), Uri.parse(url).getLastPathSegment());
@@ -220,7 +237,7 @@ public class AudioService extends Service {
                 publish();
                 if (index+1 < tracks.length()) {
                     String next = tracks.optJSONObject(index+1).optString("url");
-                    if (next.startsWith("http") && !next.equals(warmed)) {
+                    if (tracks.optJSONObject(index+1).optString("local").isEmpty() && next.startsWith("http") && !next.equals(warmed)) {
                         warmed = next;
                         preload.execute(() -> {
                             try { VolnaAudio.readRange(next.replace("&play","&preload&stat"), 0, 4096); }
@@ -237,6 +254,22 @@ public class AudioService extends Service {
                 break;
             case MediaPlayer.Event.EncounteredError: fail("Ошибка декодера или потока TorrServe"); break;
         }
+    }
+
+    // Only send compact codec identifiers to the WebView, never a localized VLC description.
+    static String codecTag(String raw) {
+        String tag = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (tag.contains("FLAC") || tag.contains("FREE LOSSLESS") || tag.contains("FREE KOSSLESS")) return "FLAC";
+        if (tag.contains("ALAC") || tag.contains("APPLE LOSSLESS")) return "ALAC";
+        if (tag.contains("MP3") || tag.contains("MPGA") || tag.contains("LAYER III") || tag.contains("LAYER 3")) return "MP3";
+        if (tag.contains("AAC") || tag.contains("MP4A") || tag.contains("ADVANCED AUDIO CODING")) return "AAC";
+        if (tag.contains("DSD") || tag.contains("DSF") || tag.contains("DFF") || tag.contains("DIRECT STREAM DIGITAL")) return "DSD";
+        if (tag.contains("VORBIS") || tag.contains("OGG")) return "OGG";
+        if (tag.contains("OPUS")) return "OPUS";
+        if (tag.contains("WAVPACK")) return "WV";
+        if (tag.contains("AIFF")) return "AIFF";
+        if (tag.contains("WAV") || tag.contains("ARAW") || tag.contains("PCM")) return "WAV";
+        return tag.matches("[A-Z0-9]{2,5}") ? tag : "";
     }
 
     JSObject status(String knownToken) {
@@ -256,8 +289,9 @@ public class AudioService extends Service {
             try {
                 for (int i=0;i<media.getTrackCount();i++) {
                     if (media.getTrack(i) instanceof IMedia.AudioTrack audio) {
+                        if (audio.channels > 0) out.put("channels",audio.channels);
                         if (audio.rate > 0) out.put("hz",audio.rate);
-                        if (audio.codec != null) out.put("codec",audio.codec.trim());
+                        if (audio.codec != null) out.put("codec",codecTag(audio.codec));
                         if (audio.bitrate > 0) out.put("kbps",audio.bitrate / 1000d);
                         break;
                     }
@@ -275,12 +309,12 @@ public class AudioService extends Service {
 
     private void publish() {
         String name = track().optString("name");
-        String artist = album.optString("artist");
+        String artist = track().optString("artist",album.optString("artist"));
         boolean busy = loading || playing;
         int state = loading ? PlaybackState.STATE_BUFFERING : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
         session.setMetadata(new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE,name)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM,album.optString("name"))
+            .putString(MediaMetadata.METADATA_KEY_ALBUM,track().optString("albumName",album.optString("name")))
             .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
             .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art)
             .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,player.getLength())).build());
@@ -316,6 +350,7 @@ public class AudioService extends Service {
         player.setEventListener(null);
         player.stop();
         player.release();
+        closeLocal();
         vlc.release();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

@@ -14,11 +14,13 @@ sdkmanager "platform-tools" "emulator" "$image"
 sudo chown "$USER" /dev/kvm
 avdmanager create avd --name volna --package "$image" --device pixel_6 \
   --path "$ANDROID_AVD_HOME/volna.avd" <<< no
+# Render at phone dimensions instead of emulating a physical Pixel 6 at full resolution.
+sed -i -E 's/^hw.lcd.width *=.*/hw.lcd.width=480/;s/^hw.lcd.height *=.*/hw.lcd.height=960/;s/^hw.lcd.density *=.*/hw.lcd.density=200/' "$ANDROID_AVD_HOME/volna.avd/config.ini"
 avdmanager list avd
 emulator -list-avds | grep -Fx volna
 export ANDROID_SERIAL=emulator-5554
 emulator -avd volna -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim \
-  -gpu software -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+  -gpu software -cores 2 -memory 3072 -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 for i in {1..180}; do
@@ -32,19 +34,43 @@ done
 adb emu avd name | tr -d '\r' | grep -Fx volna
 [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$api" ]]
 
-# Reproduce the historical upgrade on this disposable AVD only, without starting either app.
-if [[ -n "${OLDER_APK:-}" && -n "${NEWER_APK:-}" ]]; then
-  adb install "$OLDER_APK"
-  if result=$(adb install -r "$NEWER_APK" 2>&1); then
-    echo "Previous builds updated successfully"
-  else
-    echo "$result"
-  fi
-  adb uninstall com.volna.music
-fi
+# Keep the Android software GPU responsive on shared GitHub runners.
+adb shell wm size 480x960
+adb shell wm density 200
+for setting in animator_duration_scale transition_animation_scale window_animation_scale; do
+  adb shell settings put global "$setting" 0
+done
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell svc wifi disable
+adb shell svc data disable
+adb install upgrade-base.apk
+adb install -t offline-test.apk
 
-adb install Volna-debug.apk
+failed=0
+instrument() {
+  local name="com.volna.music.$1"
+  echo "::group::$name"
+  adb logcat -c
+  if ! timeout -k 5s 105s adb shell am instrument -w -e class "$name" \
+      com.volna.music.test/androidx.test.runner.AndroidJUnitRunner | tee test.log ||
+      ! grep -F 'OK (1 test)' test.log; then
+    echo "::error::$name failed on API $api"
+    timeout 10s adb logcat -d -t 160 'AndroidRuntime:E' 'TestRunner:I' 'VolnaTest:I' 'chromium:W' 'ActivityManager:W' 'ffmpeg-kit:W' '*:S' || true
+    timeout 10s adb shell am force-stop com.volna.music || true
+    failed=1
+  fi
+  echo '::endgroup::'
+}
+
+instrument 'OfflineTest#shortCodecLabels'
+instrument 'OfflineTest#saveLike'
+adb install -r Volna-full.apk
 adb shell pm path com.volna.music
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
   -c android.intent.category.LAUNCHER com.volna.music | grep -F 'MainActivity'
-adb install -r Volna-debug.apk
+instrument ExportTest
+instrument 'OfflineTest#castToLocalRenderer'
+instrument 'OfflineTest#collectionSurvivedUpgrade'
+instrument 'OfflineTest#saveDemoThroughFilesystemAndPlayLocalCopy'
+exit "$failed"
