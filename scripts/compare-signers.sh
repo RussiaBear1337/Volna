@@ -17,10 +17,12 @@ if ! runs=$(gh run list --workflow build-apk.yml --branch main --status success 
   echo '::notice::No build history available for certificate comparison.'
   exit 0
 fi
+history=()
 for run in $runs; do
   dir="$RUNNER_TEMP/volna-$run"
   if gh run download "$run" -n Volna-debug -D "$dir" && [[ -f "$dir/Volna-debug.apk" ]]; then
     previous=$(fingerprint "$dir/Volna-debug.apk")
+    history+=("$dir/Volna-debug.apk")
     echo "Build $run certificate SHA-256 $previous"
     if [[ "$previous" != "$current" ]]; then
       echo "::warning::Build $run uses a different signing key. Android cannot install this APK over that build."
@@ -29,3 +31,7 @@ for run in $runs; do
     echo "::notice::Build $run has no downloadable APK."
   fi
 done
+if [[ ${#history[@]} == 2 ]]; then
+  echo "OLDER_APK=${history[1]}" >> "$GITHUB_ENV"
+  echo "NEWER_APK=${history[0]}" >> "$GITHUB_ENV"
+fi

@@ -4,23 +4,45 @@ set -euo pipefail
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 1
 api=${1:?Android API level required}
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+# Newer avdmanager and emulator versions can use different default directories.
+export ANDROID_USER_HOME="$RUNNER_TEMP/volna-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-${api};google_apis;x86_64"
 sdkmanager "platform-tools" "emulator" "$image"
 sudo chown "$USER" /dev/kvm
-echo no | avdmanager create avd --name volna --package "$image"
+avdmanager create avd --name volna --package "$image" --device pixel_6 \
+  --path "$ANDROID_AVD_HOME/volna.avd" <<< no
+avdmanager list avd
+emulator -list-avds | grep -Fx volna
 export ANDROID_SERIAL=emulator-5554
 emulator -avd volna -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim \
-  -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+  -gpu software -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 for i in {1..180}; do
-  if ! kill -0 "$pid" || [[ "$i" == 180 ]]; then
+  if ! kill -0 "$pid" 2>/dev/null || [[ "$i" == 180 ]]; then
     tail -100 "$RUNNER_TEMP/emulator.log"
     exit 1
   fi
   if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; then break; fi
   sleep 2
 done
+[[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
+[[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$api" ]]
+
+# Reproduce the historical upgrade on this disposable AVD only, without starting either app.
+if [[ -n "${OLDER_APK:-}" && -n "${NEWER_APK:-}" ]]; then
+  adb install "$OLDER_APK"
+  if result=$(adb install -r "$NEWER_APK" 2>&1); then
+    echo "Previous builds updated successfully"
+  else
+    echo "$result"
+  fi
+  adb uninstall com.volna.music
+fi
+
 adb install Volna-debug.apk
 adb shell pm path com.volna.music
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
