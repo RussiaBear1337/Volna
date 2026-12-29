@@ -8,7 +8,7 @@ export const device = registerPlugin<{
 export let isFull = Capacitor.isPluginAvailable('Lossless')
 export let largeMemory = false
 export let showDownloads = false
-export let version = '1.4.2'
+export let version = '1.4.3'
 export async function readEdition() {
   if (!Capacitor.isNativePlatform()) return
   try {

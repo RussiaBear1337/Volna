@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronDown, LibraryBig, LoaderCircle } from 'lucide-react'
-import { ambient } from './ambient'
+import { artworkProps, ambient } from './ambient'
 import { catalogArt } from './art'
 import { discography, type Edition } from './discography'
 import type { Region } from './publicSearch'
@@ -66,7 +66,9 @@ function Artwork({ edition, region }: { edition: Edition; region: Region }) {
       controller.abort()
     }
   }, [region, urls])
-  return <img ref={el} alt="" decoding="async" src={image || ambient(edition.artist, edition.name)} />
+  return (
+    <img ref={el} alt="" decoding="async" {...artworkProps(image || ambient(edition.artist, edition.name))} />
+  )
 }
 
 export function DiscographyView({

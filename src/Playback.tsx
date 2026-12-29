@@ -1,4 +1,4 @@
-import { artFor } from './ambient'
+import { artworkProps, artFor } from './ambient'
 import { useShelf, findSong } from './collection'
 import { CastButton } from './Cast'
 import { TrackMenu } from './Playlists'
@@ -79,7 +79,7 @@ export function MiniPlayer({ p, expand }: { p: Player; expand: () => void }) {
         onClick={expand}
         aria-label="Открыть плеер"
       >
-        <img src={p.track.art || artFor(p.album)} alt="" />
+        <img {...artworkProps(p.track.art || artFor(p.album))} alt="" />
         <span className="min-w-0">
           <b className="block truncate">{p.track.name}</b>
           <span className="block truncate">{p.track.artist || p.album.artist || p.album.name}</span>
@@ -116,7 +116,7 @@ export function MiniPlayer({ p, expand }: { p: Player; expand: () => void }) {
     </div>
   )
 }
-export function FullPlayer({ p, close, closing }: { p: Player; close: () => void; closing: boolean }) {
+export function FullPlayer({ p, close }: { p: Player; close: () => void }) {
   const [list, setList] = useState(false)
   const shelf = useShelf()
   const [lyrics, setLyrics] = useState(false)
@@ -130,13 +130,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
       ? { r, a: p.album, t: p.track }
       : undefined
   return (
-    <section
-      className={'full-player' + (closing ? ' closing' : '')}
-      style={colors}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Плеер"
-    >
+    <section className="full-player" style={colors} role="dialog" aria-modal="true" aria-label="Плеер">
       <div className="visualizer" />
       <div className="player-panel">
         <div className="player-header">
@@ -150,6 +144,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
           <button
             className={'icon ' + (list ? 'on' : '')}
             aria-label="Очередь"
+            data-dismiss={list || undefined}
             onClick={() => {
               setLyrics(false)
               setList(!list)
@@ -194,7 +189,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
             ))}
           </div>
         ) : (
-          <img className="player-art" src={p.track.art || artFor(p.album)} alt={p.album.name} />
+          <img className="player-art" {...artworkProps(p.track.art || artFor(p.album))} alt={p.album.name} />
         )}
         <div className="text-center">
           <h2 className="truncate">{p.track.name}</h2>
@@ -214,6 +209,7 @@ export function FullPlayer({ p, close, closing }: { p: Player; close: () => void
           <button
             className={'inline-action ' + (lyrics ? 'on' : '')}
             aria-pressed={lyrics}
+            data-dismiss={lyrics || undefined}
             onClick={() => {
               setList(false)
               setLyrics(!lyrics)

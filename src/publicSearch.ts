@@ -1,4 +1,4 @@
-import { bySeeds, swarm, queries, audioTags } from './surround'
+import { bySeeds, swarm, queries, audioTags, hasSpatialTag } from './surround'
 import { describe, brokenTitle, safeTitle, type Candidate } from './catalog'
 import { request } from './http'
 import { isBox } from './discography'
@@ -122,15 +122,57 @@ export function infoHash(row: Row) {
   }
 }
 
-function toCandidate(row: Row, source: string, title: string, hash?: string): Candidate | undefined {
+// Only indexer-provided audio fields contribute evidence. Search terms, URLs and generic categories do not.
+function indexTags(row: Row) {
+  function labels(data: Row) {
+    const channels = data.channels ?? data.audioChannels
+    return [
+      data.tags,
+      data.Tags,
+      data.codec,
+      data.audioCodec,
+      data.audio_codec,
+      data.format,
+      data.audioFormat,
+      data.audio_format,
+      data.channelLayout,
+      data.channel_layout,
+      Number(channels) === 6 ? '5.1' : Number(channels) === 8 ? '7.1' : channels,
+    ]
+      .flat()
+      .filter((v) => typeof v === 'string' || typeof v === 'number')
+  }
+  const fields = labels(row)
+  for (const meta of [row.metadata, row.audio, row.mediaInfo]) {
+    if (typeof meta === 'string') fields.push(meta)
+    else if (meta && typeof meta === 'object') fields.push(...labels(meta as Row))
+  }
+  return audioTags(fields.join(' '))
+}
+function toCandidate(
+  row: Row,
+  source: string,
+  title: string,
+  hash: string | undefined,
+  metadata: string[],
+): Candidate | undefined {
   if (!hash || unrelated.test(title)) return
-  if (/\b(?:mkv|mp4)\b/i.test(title) && !audioTags(title).length) return
+  if (/\b(?:mkv|mp4)\b/i.test(title) && !audioTags(title).length && !hasSpatialTag(metadata)) return
   const category = String(row.category ?? row.categoryId ?? '')
   const bay = source.startsWith('APIBay')
   if (bay && category && !['101', '104'].includes(category)) return
   const music = /(?:audio|music|lossless|^10[14]$|\b100[012]000\b)/i.test(category)
   const knabenAudio = source.startsWith('Knaben') && source !== 'Knaben · Web'
-  if (!bay && !knabenAudio && source !== 'Прокси' && !music && !audio.test(title) && !isBox(title)) return
+  if (
+    !bay &&
+    !knabenAudio &&
+    source !== 'Прокси' &&
+    !music &&
+    !audio.test(title) &&
+    !isBox(title) &&
+    !hasSpatialTag(metadata)
+  )
+    return
   const detail = row.swarm as Row | undefined
   const dateValue = row.added ?? row.created_unix ?? row.created ?? row.date ?? row.imported ?? row.createdAt
   const seconds = count(dateValue)
@@ -176,8 +218,10 @@ function mergeFeed(
       continue
     }
     if (hash && blocked.has(hash)) continue
-    const hit = privateResult ? privateResult(row) : toCandidate(row, source, title, hash)
+    const metadata = indexTags(row)
+    const hit = privateResult ? privateResult(row) : toCandidate(row, source, title, hash, metadata)
     if (!hit) continue
+    if (metadata.length) hit.tags = [...new Set([...(hit.tags || []), ...metadata])]
     const key = hash || hit.link
     const previous = best.get(key)
     const winner = previous && previous.seeds >= hit.seeds ? previous : hit
@@ -201,11 +245,14 @@ function mergeFeed(
   return changed
 }
 
-export function combinePublic(feeds: Feed[]) {
+function ranked(best: Map<string, Candidate>, surround = false) {
+  return [...best.values()].filter((h) => h.seeds > 0 && (!surround || hasSpatialTag(h.tags))).sort(bySeeds)
+}
+export function combinePublic(feeds: Feed[], surround = false) {
   const best = new Map<string, Candidate>()
   const blocked = new Set<string>()
   for (const feed of feeds) mergeFeed(best, blocked, feed)
-  return [...best.values()].sort(bySeeds)
+  return ranked(best, surround)
 }
 
 export const searchTimeout = 4000
@@ -248,7 +295,7 @@ function sourcesFor(
             // Some tables only expose a hash on the detail page. Stay on this host and within
             // the original source deadline. Never request the .torrent or any media here.
             const missing = rows
-              .filter((r) => r.path && !r.hash && !r.magnet && safeTitle(r.title))
+              .filter((r) => r.seeders > 0 && r.path && !r.hash && !r.magnet && safeTitle(r.title))
               .sort((a, b) => b.seeders - a.seeders)
             await Promise.allSettled(
               missing.slice(0, 3).map(async (r) => {
@@ -318,8 +365,7 @@ export async function publicSearch(
   const details = new Map<string, Promise<string | undefined>>()
   const best = new Map<string, Candidate>()
   const blocked = new Set<string>()
-  const combined = () =>
-    [...best.values()].filter((h) => !options.surround || h.tags?.length || isBox(h.title)).sort(bySeeds)
+  const combined = () => ranked(best, options.surround)
   const success = new Set<string>()
   const failed = new Set<string>()
   const primary = sourcesFor(query, signal, options, details)

@@ -56,7 +56,14 @@ export function attachOrigin(r: Release) {
   return r
 }
 export type TorrentFile = { id: number; path: string; length: number }
-export type Torrent = { hash: string; stat?: number; torrent_size?: number; file_stats?: TorrentFile[] }
+export type Torrent = {
+  hash: string
+  total_peers?: number
+  connected_seeders?: number
+  stat?: number
+  torrent_size?: number
+  file_stats?: TorrentFile[]
+}
 export type Candidate = Omit<Release, 'albums' | 'id'> & { link: string }
 export const formats = [
   'FLAC',
@@ -195,7 +202,8 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
     const path = f.path.replaceAll('\\', '/')
     if (/\.(cue|iso|nrg|img|cue\.txt)$/i.test(path)) return null
     const ext = path.split('.').at(-1)?.toLowerCase() || ''
-    if ((ext === 'mkv' || ext === 'mp4') && !audioTags(hit.title + ' ' + path).length) continue
+    if ((ext === 'mkv' || ext === 'mp4') && !hit.tags?.length && !audioTags(hit.title + ' ' + path).length)
+      continue
     const codec = byExt[ext]
     if (typeof codec !== 'string') continue
     const folder = path.slice(0, path.lastIndexOf('/') + 1).replace(/\/$/, '')
@@ -218,7 +226,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
       file,
       name: trackName(stem, hit.artist),
       caution: hit.caution || mixFlag(path),
-      tags: audioTags(hit.title + ' ' + path),
+      tags: [...new Set([...(hit.tags || []), ...audioTags(hit.title + ' ' + path)])],
       bytes: f.length,
       codec: codec === 'M4A' && hit.codec === 'ALAC' ? 'ALAC' : codec,
       bits: info.bits ?? hit.bits,

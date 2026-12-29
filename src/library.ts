@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
-import { native, probe, search, resolveRelease, type Config } from './api'
+import {
+  native,
+  probe,
+  search,
+  resolveRelease,
+  type PeerStatus,
+  ConnectionError,
+  PeerTimeout,
+  type Config,
+} from './api'
 import { identify, labels, enrichAlbum, type Metadata } from './art'
 import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
@@ -151,6 +160,7 @@ export function useLibrary(
 
 export type Selection = {
   target?: Edition
+  attempt?: number
   best?: Release[]
   card: Release
   album?: string
@@ -163,7 +173,7 @@ export function useDetail(
   config: Config,
   index: number | undefined,
   library: ReturnType<typeof useLibrary>,
-): { error?: string; removed?: boolean; release?: Release; matchIndex?: number } {
+): { error?: string; removed?: boolean; release?: Release; matchIndex?: number; status?: PeerStatus } {
   const base = config.torr
   const [state, set] = useState<{
     selection: Selection
@@ -171,6 +181,7 @@ export function useDetail(
     error?: string
     removed?: boolean
     matchIndex?: number
+    status?: PeerStatus
   }>()
   const focus = useRef(index)
   focus.current = index
@@ -183,7 +194,9 @@ export function useDetail(
       let rejected = 0
       for (const row of chosen.best || [chosen.card]) {
         try {
-          const checked = await resolveRelease(row, base, signal)
+          const checked = await resolveRelease(row, base, signal, (status) => {
+            if (!signal.aborted) set({ selection: chosen, status })
+          })
           if (!checked) {
             rejected++
             library.hide(row.id)
@@ -193,7 +206,7 @@ export function useDetail(
           release = checked
           break
         } catch (e) {
-          if (signal.aborted || !chosen.best) throw e
+          if (signal.aborted || !chosen.best || e instanceof ConnectionError) throw e
         }
       }
       if (signal.aborted) return
@@ -274,12 +287,16 @@ export function useDetail(
       }
       await Promise.allSettled([covers(), covers(), inspectTracks(), inspectTracks()])
     }
-    void open(selection).catch(() => {
+    void open(selection).catch((e) => {
       if (!signal.aborted)
         set({
           selection,
           error:
-            'Не удалось получить файлы. Проверьте TorrServe по адресу ' + base + ' и доступность раздачи.',
+            e instanceof ConnectionError || e instanceof PeerTimeout
+              ? e.message
+              : 'Не удалось получить файлы. Проверьте TorrServe по адресу ' +
+                base +
+                ' и доступность раздачи.',
         })
     })
     return () => controller.abort()

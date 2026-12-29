@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Check, Ellipsis, Music2, Pencil, Play, Plus, Trash2
 import { useShelf, refFor, equalRef, trackId, findSong, albumId } from './collection'
 import type { Playlist, Song } from './storage'
 import type { Player } from './player'
-import { artFor, ambient } from './ambient'
+import { artworkProps, artFor, ambient } from './ambient'
 import { Convert, Sheet } from './DeviceActions'
 import { resolveRelease, type Config } from './api'
 import { attachOrigin, type Release, type Track } from './catalog'
@@ -119,7 +119,7 @@ function Collage({ p }: { p: Playlist }) {
   return (
     <span className={'collage tiles-' + images.length}>
       {images.map((src) => (
-        <img key={src} src={src} alt="" />
+        <img key={src} {...artworkProps(src)} alt="" />
       ))}
     </span>
   )
@@ -252,7 +252,7 @@ export function Playlists({ p, config }: { p: Player; config: Config }) {
             return (
               <div className="playlist-song" key={JSON.stringify(ref)}>
                 <button className="song-main" disabled={working} onClick={() => void play(list, i)}>
-                  <img src={artFor(song.a)} alt="" />
+                  <img {...artworkProps(artFor(song.a))} alt="" />
                   <span className="min-w-0">
                     <strong className="block truncate">{song.t.name}</strong>
                     <small className="block truncate">{song.a.artist}</small>

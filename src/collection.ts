@@ -1,6 +1,6 @@
 import { legacyArt } from './art'
 import { stripArtist } from './names'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useMemo } from 'react'
 import { loadLibrary, persist, type Song, type Playlist, type TrackRef } from './storage'
 import { beginTransfer, observeTransfers, useBusy } from './transfers'
 import type { Album, Release, Track } from './catalog'
@@ -218,25 +218,28 @@ export function useCollection() {
     if (a.playlist) return a
     return localAlbum(a, a.origin ? state.current[a.origin.id] : undefined)
   }
-  return {
-    records,
-    playlists,
-    target,
-    menu,
-    tell,
-    saveList,
-    removeList,
-    toggleSong,
-    moveSong,
-    ready,
-    toggle,
-    download,
-    busy,
-    message,
-    localize,
-    remember,
-    migrate,
-  }
+  return useMemo(
+    () => ({
+      records,
+      playlists,
+      target,
+      menu,
+      tell,
+      saveList,
+      removeList,
+      toggleSong,
+      moveSong,
+      ready,
+      toggle,
+      download,
+      busy,
+      message,
+      localize,
+      remember,
+      migrate,
+    }),
+    [records, playlists, target, busy, message, ready],
+  )
 }
 export type Collection = ReturnType<typeof useCollection>
 export const CollectionContext = createContext<Collection | null>(null)

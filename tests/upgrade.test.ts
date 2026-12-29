@@ -63,7 +63,7 @@ test('ambient art and the theme share a deterministic three-color palette', () =
   assert.notEqual(src, ambient('A', 'Next'))
   const p = ambientPalette(src)!
   assert.equal(new Set([p.shade, p.glow, p.mist]).size, 3)
-  assert.match(decodeURIComponent(src), /feTurbulence/)
+  assert.match(src, /^linear-gradient\(/)
   assert.equal(artFor({ artist: 'A', name: 'Example', cover: '/demo/1.webp' }), '/demo/1.webp')
 })
 

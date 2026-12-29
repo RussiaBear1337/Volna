@@ -1,4 +1,4 @@
-import { artFor } from './ambient'
+import { artworkProps, artFor } from './ambient'
 import { service, type Status, type Action } from './bridge'
 import { useEffect, useRef, useState } from 'react'
 import { native } from './api'
@@ -231,7 +231,7 @@ export function usePlayer(isDemo: boolean, localize: (album: Album) => Album) {
             title: track.name,
             artist: track.artist || album.artist,
             album: track.albumName || album.name,
-            artwork: [{ src: track.art || artFor(album) }],
+            artwork: [{ src: artworkProps(track.art || artFor(album)).src }],
           })
         : null
   }, [album?.name, album?.cover, album?.artist, track?.name])

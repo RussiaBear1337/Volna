@@ -1,15 +1,14 @@
 import { CollectionIcon } from './Downloads'
 import { readEdition, showDownloads } from './native'
-import { artFor } from './ambient'
-import { attachBack, snapshot } from './gesture'
+import { artworkProps, artFor } from './ambient'
 import { PlaylistMenu } from './Playlists'
 import { CastSheet, CastContext, useCast } from './Cast'
 import { DiscographyView, useDiscography } from './DiscographyView'
 import { artistFor, candidateFor, type Edition } from './discography'
 import { comparable } from './names'
-import { bySeeds, releaseCaution, caution } from './surround'
+import { bySeeds, releaseCaution, caution, hasSpatialTag } from './surround'
 import { hydrate, preference, savePreference } from './storage'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { App as AndroidApp } from '@capacitor/app'
@@ -30,9 +29,9 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { defaults, formats, lossless, select, sorts, type Filter } from './catalog'
-import { albumTransition, cardArt, detailArt, discArt, reducedMotion, touchFeedback } from './motion'
-import { initial, native, restoreConfig, type Config } from './api'
+import { defaults, formats, lossless, select, sorts, type Filter, type Release } from './catalog'
+import { touchFeedback } from './motion'
+import { initial, native, restoreConfig, type Config, type PeerStatus, metadataTimeout } from './api'
 import { useLibrary, useDetail, type Selection } from './library'
 import { albumId, trackId, CollectionContext, useCollection } from './collection'
 import { CollectionView } from './CollectionView'
@@ -56,6 +55,34 @@ function Logo() {
     </svg>
   )
 }
+function PeerProgress({ status }: { status?: PeerStatus }) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    if (status?.phase !== 'waiting') return
+    const id = window.setInterval(() => tick(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [status?.started, status?.phase])
+  if (!status || status.phase === 'checking')
+    return (
+      <div className="notice" role="status">
+        <LoaderCircle className="animate-spin" size={18} />
+        Проверяем подключение к TorrServe…
+      </div>
+    )
+  const seconds = Math.min(metadataTimeout / 1000, Math.max(0, Math.floor((now - status.started) / 1000)))
+  return (
+    <div className="notice peer-progress">
+      <LoaderCircle className="animate-spin" size={18} />
+      <div>
+        <p role="status">Поиск пиров и загрузка списка файлов…</p>
+        <small>
+          {seconds} из {metadataTimeout / 1000} с{status.peers != null && ' · Пиры ' + status.peers}
+          {status.seeds != null && ' · Сиды ' + status.seeds}
+        </small>
+      </div>
+    </div>
+  )
+}
 type Menu = 'sort' | 'filter' | null
 type Page = 'home' | 'search' | 'settings' | 'saved'
 function Volna() {
@@ -69,11 +96,9 @@ function Volna() {
   const [target, setTarget] = useState<Edition>()
   const [catalogLimit, moreAlbums] = useState(3)
   const catalogScroll = useRef(0)
-  const catalogUnder = useRef<HTMLElement | undefined>(undefined)
   function selectEdition(next?: Edition) {
     if (next) {
       catalogScroll.current = window.scrollY
-      catalogUnder.current = snapshot()
     }
     setTarget(next)
     requestAnimationFrame(() => window.scrollTo(0, next ? 0 : catalogScroll.current))
@@ -87,22 +112,21 @@ function Volna() {
   const [selection, choose] = useState<Selection>()
   const id = selection?.card.id
   const [index, pick] = useState<number>()
-  const [sheet, showSheet] = useState<'closed' | 'open' | 'closing'>('closed')
-  const full = sheet !== 'closed'
+  const [full, setFull] = useState(false)
   const history = useRef<
-    Array<{ page: Page; query: string; submitted: string; scroll: number; screen?: HTMLElement }>
+    Array<{
+      page: Page
+      query: string
+      submitted: string
+      scroll: number
+      target?: Edition
+      surround: boolean
+    }>
   >([])
-  const albumUnder = useRef<HTMLElement | undefined>(undefined)
-  const discUnder = useRef<HTMLElement | undefined>(undefined)
   const albumScroll = useRef(0)
   function closePlayer() {
-    showSheet(reducedMotion() ? 'closed' : 'closing')
+    setFull(false)
   }
-  useEffect(() => {
-    if (sheet !== 'closing') return
-    const id = window.setTimeout(() => showSheet('closed'), 235)
-    return () => window.clearTimeout(id)
-  }, [sheet])
   useEffect(() => {
     if (page !== 'search' || config.demo || id || query.trim() === submitted || query.trim().length < 2)
       return
@@ -154,12 +178,15 @@ function Volna() {
     () =>
       select(
         library.results.filter(
-          (r) => (!config.hideFakes || !releaseCaution(r)) && (!target || candidateFor(r, target)),
+          (r) =>
+            (config.demo || !surround || hasSpatialTag(r.tags)) &&
+            (!config.hideFakes || !releaseCaution(r)) &&
+            (!target || candidateFor(r, target)),
         ),
         filter,
         config.demo ? query : '',
       ),
-    [library.results, filter, config.hideFakes, config.demo, query, target],
+    [library.results, filter, config.hideFakes, config.demo, query, target, surround],
   )
   const popular = useMemo(() => {
     const albums = new Map<string, typeof items>()
@@ -192,14 +219,26 @@ function Volna() {
     collection.migrate(library.results)
     for (const row of library.results) if (row.cover && collection.records[row.id]) collection.remember(row)
   }, [library.results, collection.ready])
-  function open(chosen: Selection) {
-    albumUnder.current = snapshot()
+  const open = useCallback((chosen: Selection) => {
     scroll.current = window.scrollY
-    albumTransition(cardArt(chosen.card.id), detailArt, () => {
-      choose(chosen)
-      pick(undefined)
-    })
-  }
+    choose(chosen)
+    pick(undefined)
+    window.scrollTo(0, 0)
+  }, [])
+  const playerRef = useRef(player)
+  playerRef.current = player
+  const activate = useCallback(
+    (card: Release, quick = false) => {
+      if (quick) {
+        const current = playerRef.current
+        const first = card.albums[0]
+        if (first && current.same(first, current.index)) return current.toggle()
+        if (card.demo && first) return void current.start(first, 0)
+      }
+      open({ card, quick, target })
+    },
+    [open, target],
+  )
   function toggleFakes() {
     const next = { ...config, hideFakes: !config.hideFakes }
     configure(next)
@@ -222,7 +261,8 @@ function Volna() {
         query,
         submitted,
         scroll: selection ? scroll.current : window.scrollY,
-        screen: selection ? albumUnder.current : snapshot(),
+        target,
+        surround,
       })
       if (stack.length > 6) stack.shift()
     }
@@ -230,7 +270,7 @@ function Volna() {
     choose(undefined)
     pick(undefined)
     go(next)
-    showSheet('closed')
+    setFull(false)
     if (next === 'home') {
       search('')
       submit('')
@@ -240,106 +280,66 @@ function Volna() {
     window.scrollTo(0, 0)
   }
   function back() {
-    retreat(false)
-  }
-  function retreat(slid: boolean) {
-    function reveal(update: () => void, y: number) {
-      flushSync(update)
-      window.scrollTo(0, y)
-      for (const effect of document.querySelector('.stage')?.getAnimations({ subtree: true }) || []) {
-        if (effect instanceof CSSAnimation && ['lift-in', 'page-in'].includes(effect.animationName))
-          effect.finish()
-      }
-    }
     const dismiss = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')).at(-1)
-    if (dismiss) {
-      dismiss.click()
-      return
-    }
-    if (full) return slid ? flushSync(() => showSheet('closed')) : closePlayer()
+    if (dismiss) return dismiss.click()
+    if (full) return closePlayer()
     if (menu) return popup(null)
     if (selection) {
       if (album && index !== undefined && detail && detail.albums.length > 1) {
-        if (slid) return reveal(() => pick(undefined), albumScroll.current)
-        albumTransition(detailArt, discArt(index), () => pick(undefined), albumScroll.current)
+        flushSync(() => pick(selection.target || selection.album ? -1 : undefined))
+        window.scrollTo(0, albumScroll.current)
         return
       }
-      if (slid)
-        return reveal(() => {
-          choose(undefined)
-          pick(undefined)
-        }, scroll.current)
-      albumTransition(
-        detailArt,
-        cardArt(selection.card.id),
-        () => {
-          choose(undefined)
-          pick(undefined)
-        },
-        scroll.current,
-      )
+      flushSync(() => {
+        choose(undefined)
+        pick(undefined)
+      })
+      window.scrollTo(0, scroll.current)
       return
     }
-    if (page === 'search' && target) {
-      if (slid) return reveal(() => setTarget(undefined), catalogScroll.current)
-      return selectEdition()
-    }
+    if (page === 'search' && target) return selectEdition()
     const previous = history.current.pop()
     if (previous) {
-      function restore() {
-        if (!previous) return
-        if (previous.submitted !== submitted) setTarget(undefined)
+      flushSync(() => {
         go(previous.page)
         search(previous.query)
         submit(previous.submitted)
-        if (previous.page === 'home') setSurround(false)
-        input.current?.blur()
-      }
-      if (slid) return reveal(restore, previous.scroll)
-      restore()
-      requestAnimationFrame(() => window.scrollTo(0, previous.scroll))
+        setTarget(previous.target)
+        setSurround(previous.surround)
+      })
+      input.current?.blur()
+      window.scrollTo(0, previous.scroll)
       return
     }
     if (page !== 'home' || query) return navigate('home')
     if (window.scrollY > 0) return window.scrollTo(0, 0)
     if (native) void AndroidApp.minimizeApp()
   }
-  const below = useRef<HTMLElement | undefined>(undefined)
-  below.current = selection
-    ? index === undefined || index < 0
-      ? albumUnder.current
-      : discUnder.current
-    : page === 'search' && target
-      ? catalogUnder.current
-      : history.current.at(-1)?.screen
   const navigateRef = useRef(navigate)
   navigateRef.current = navigate
-  const backRef = useRef(retreat)
-  backRef.current = retreat
+  const backRef = useRef(back)
+  backRef.current = back
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') backRef.current(false)
+      if (!native && e.key === 'Escape' && !e.repeat) backRef.current()
       if (e.key === '/' && !(e.target instanceof HTMLInputElement)) {
         e.preventDefault()
-        navigate('search')
+        navigateRef.current('search')
       }
     }
     const downloads = () => navigateRef.current('saved', true)
     window.addEventListener('volnaDownloads', downloads)
     window.addEventListener('keydown', key)
-    const detach = attachBack(
-      (slid) => backRef.current(slid),
-      () => below.current,
-    )
+    const listener = native ? AndroidApp.addListener('backButton', () => backRef.current()) : undefined
     return () => {
       window.removeEventListener('volnaDownloads', downloads)
       window.removeEventListener('keydown', key)
-      detach()
+      void listener?.then((handle) => handle.remove())
     }
   }, [])
   useEffect(() => {
     document.body.style.overflow = full ? 'hidden' : ''
-    if (full && !player.album) showSheet('closed')
+    if (full && !player.album) setFull(false)
   }, [full, player.album])
   const isSearch = page === 'search'
   const nav = [
@@ -362,6 +362,7 @@ function Volna() {
             data-themed={!!cover && mode === 'dynamic'}
             data-sheet={full}
           >
+            <div className="status-bar-spacer" aria-hidden="true" />
             <div className="backdrop" />
             <div className="surface" inert={full}>
               <header className="top">
@@ -435,7 +436,7 @@ function Volna() {
                   </div>
                 </div>
               </header>
-              <main className="wrap stage" key={selection ? selection.card.id + '-' + index : page}>
+              <main className="wrap stage">
                 {page === 'settings' ? (
                   <Settings
                     toggleFakes={toggleFakes}
@@ -463,9 +464,9 @@ function Volna() {
                         : back
                     }
                     pick={(i) => {
-                      discUnder.current = snapshot()
                       albumScroll.current = window.scrollY
-                      albumTransition(discArt(i), detailArt, () => pick(i))
+                      pick(i)
+                      window.scrollTo(0, 0)
                     }}
                   />
                 ) : selection ? (
@@ -475,7 +476,7 @@ function Volna() {
                       Назад
                     </button>
                     <div className="album-info">
-                      <img src={artFor(selection.card)} alt="" />
+                      <img {...artworkProps(artFor(selection.card))} alt="" />
                       <div>
                         <h1>{selection.card.name}</h1>
                         <p>{selection.card.artist}</p>
@@ -485,7 +486,10 @@ function Volna() {
                       <div className="resolution-error">
                         <p role="alert">{selected.error}</p>
                         {!selected.removed && (
-                          <button className="primary" onClick={() => choose({ ...selection })}>
+                          <button
+                            className="primary"
+                            onClick={() => choose({ ...selection, attempt: (selection.attempt ?? 0) + 1 })}
+                          >
                             Повторить
                           </button>
                         )}
@@ -497,239 +501,240 @@ function Volna() {
                         </button>
                       </div>
                     ) : (
-                      <div className="notice" role="status">
-                        <LoaderCircle className="animate-spin" size={18} />
-                        Проверяем файлы в TorrServe…
-                      </div>
+                      <PeerProgress key={selection.attempt ?? 0} status={selected.status} />
                     )}
                   </section>
-                ) : page === 'saved' ? (
-                  <CollectionView
-                    key={collectionKey}
-                    downloads={downloadView}
-                    p={player}
-                    config={config}
-                    open={open}
-                    browse={() => navigate('search')}
-                  />
-                ) : (
-                  <>
-                    <div className="heading">
-                      <h1>
-                        {isSearch ? 'Поиск' : 'Новые раздачи'}{' '}
-                        {(!isSearch || !catalogTerm) && <small>{items.length}</small>}
-                      </h1>
-                      <div className="tools sorting">
-                        {menu && (
-                          <button className="outside" aria-label="Закрыть" onClick={() => popup(null)} />
-                        )}
-                        <div className="relative">
-                          <button
-                            className={'pill ' + (menu === 'sort' ? 'selected' : '')}
-                            aria-expanded={menu === 'sort'}
-                            onClick={() => popup(menu === 'sort' ? null : 'sort')}
-                          >
-                            <ArrowDownWideNarrow size={18} />
-                            {filter.sort}
-                            <ChevronDown size={15} />
-                          </button>
-                          {menu === 'sort' && (
-                            <div className="menu sort-menu">
-                              {sorts.map((sort) => (
-                                <button
-                                  key={sort}
-                                  className={filter.sort === sort ? 'on' : ''}
-                                  onClick={() => {
-                                    change({ ...filter, sort })
-                                    popup(null)
-                                  }}
-                                >
-                                  {sort}
-                                  {filter.sort === sort && <Check size={17} />}
-                                </button>
-                              ))}
-                            </div>
+                ) : null}
+                <div hidden={!!selection || page === 'settings'} className="browser-content">
+                  {page === 'settings' ? null : page === 'saved' ? (
+                    <CollectionView
+                      key={collectionKey}
+                      downloads={downloadView}
+                      p={player}
+                      config={config}
+                      open={open}
+                      browse={() => navigate('search')}
+                    />
+                  ) : (
+                    <>
+                      <div className="heading">
+                        <h1>
+                          {isSearch ? 'Поиск' : 'Новые раздачи'}{' '}
+                          {(!isSearch || !catalogTerm) && <small>{items.length}</small>}
+                        </h1>
+                        <div className="tools sorting">
+                          {menu && (
+                            <button className="outside" aria-label="Закрыть" onClick={() => popup(null)} />
                           )}
-                        </div>
-                        <div className="relative">
-                          <button
-                            className={'pill filter ' + (menu === 'filter' || count ? 'selected' : '')}
-                            aria-label="Фильтры"
-                            aria-expanded={menu === 'filter'}
-                            onClick={() => popup(menu === 'filter' ? null : 'filter')}
-                          >
-                            <SlidersHorizontal size={17} />
-                            <span>Фильтры</span>
-                            {count > 0 && <b>{count}</b>}
-                          </button>
-                          {menu === 'filter' && (
-                            <div className="menu filters">
-                              <button
-                                className="mode-toggle"
-                                role="switch"
-                                aria-checked={filter.lossless}
-                                onClick={() =>
-                                  change({
-                                    ...filter,
-                                    lossless: !filter.lossless,
-                                    codec: lossless.includes(filter.codec) ? filter.codec : '',
-                                  })
-                                }
-                              >
-                                Только Lossless
-                                <span className="switch" />
-                              </button>
-                              <FakeToggle checked={config.hideFakes} toggle={toggleFakes} />
-                              <p>Формат</p>
-                              <div className="choices flex-wrap">
-                                {['', ...(filter.lossless ? lossless : formats)].map((codec) => (
+                          <div className="relative">
+                            <button
+                              className={'pill ' + (menu === 'sort' ? 'selected' : '')}
+                              aria-expanded={menu === 'sort'}
+                              onClick={() => popup(menu === 'sort' ? null : 'sort')}
+                            >
+                              <ArrowDownWideNarrow size={18} />
+                              {filter.sort}
+                              <ChevronDown size={15} />
+                            </button>
+                            {menu === 'sort' && (
+                              <div className="menu sort-menu">
+                                {sorts.map((sort) => (
                                   <button
-                                    className={filter.codec === codec ? 'selected' : ''}
-                                    key={codec}
-                                    onClick={() => change({ ...filter, codec })}
+                                    key={sort}
+                                    className={filter.sort === sort ? 'on' : ''}
+                                    onClick={() => {
+                                      change({ ...filter, sort })
+                                      popup(null)
+                                    }}
                                   >
-                                    {codec || 'Все'}
+                                    {sort}
+                                    {filter.sort === sort && <Check size={17} />}
                                   </button>
                                 ))}
                               </div>
-                              <div className="flex items-center justify-between mt-4">
+                            )}
+                          </div>
+                          <div className="relative">
+                            <button
+                              className={'pill filter ' + (menu === 'filter' || count ? 'selected' : '')}
+                              aria-label="Фильтры"
+                              aria-expanded={menu === 'filter'}
+                              onClick={() => popup(menu === 'filter' ? null : 'filter')}
+                            >
+                              <SlidersHorizontal size={17} />
+                              <span>Фильтры</span>
+                              {count > 0 && <b>{count}</b>}
+                            </button>
+                            {menu === 'filter' && (
+                              <div className="menu filters">
                                 <button
-                                  onClick={() => {
-                                    change({ ...defaults, sort: filter.sort })
-                                    if (config.hideFakes) toggleFakes()
-                                  }}
+                                  className="mode-toggle"
+                                  role="switch"
+                                  aria-checked={filter.lossless}
+                                  onClick={() =>
+                                    change({
+                                      ...filter,
+                                      lossless: !filter.lossless,
+                                      codec: lossless.includes(filter.codec) ? filter.codec : '',
+                                    })
+                                  }
                                 >
-                                  Сбросить
+                                  Только Lossless
+                                  <span className="switch" />
                                 </button>
-                                <button className="primary" onClick={() => popup(null)}>
-                                  Готово
-                                </button>
+                                <FakeToggle checked={config.hideFakes} toggle={toggleFakes} />
+                                <p>Формат</p>
+                                <div className="choices flex-wrap">
+                                  {['', ...(filter.lossless ? lossless : formats)].map((codec) => (
+                                    <button
+                                      className={filter.codec === codec ? 'selected' : ''}
+                                      key={codec}
+                                      onClick={() => change({ ...filter, codec })}
+                                    >
+                                      {codec || 'Все'}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="flex items-center justify-between mt-4">
+                                  <button
+                                    onClick={() => {
+                                      change({ ...defaults, sort: filter.sort })
+                                      if (config.hideFakes) toggleFakes()
+                                    }}
+                                  >
+                                    Сбросить
+                                  </button>
+                                  <button className="primary" onClick={() => popup(null)}>
+                                    Готово
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    {isSearch && !config.demo && (
-                      <button
-                        className={'pill surround-filter ' + (surround ? 'on' : '')}
-                        aria-pressed={surround}
-                        onClick={() => setSurround(!surround)}
-                      >
-                        Dolby Atmos / 5.1
-                      </button>
-                    )}
-                    {isSearch && !!catalogTerm && (
-                      <>
-                        <DiscographyView
-                          state={catalog}
-                          region={config.region}
-                          target={target}
-                          pick={selectEdition}
-                          limit={catalogLimit}
-                          more={moreAlbums}
-                          surround={surround}
-                        />
-                        <div className="catalog-heading torrent-heading">
-                          <h2>
-                            Раздачи <small>{items.length}</small>
-                          </h2>
-                          {target && <small>Включая дискографии</small>}
-                        </div>
-                      </>
-                    )}
-                    {popular.length > 0 && (
-                      <section className="popular">
-                        <div className="playlist-heading">
-                          <h2>Популярное</h2>
-                          <small>Включить FLAC</small>
-                        </div>
-                        <div>
-                          {popular.map((group) => (
-                            <button
-                              key={group[0].id}
-                              onClick={() => open({ card: group[0], quick: true, best: group })}
-                            >
-                              <img src={artFor(group[0])} alt="" />
-                              <span className="truncate">{group[0].name}</span>
-                              <small className="truncate">{group[0].artist}</small>
+                      {isSearch && !config.demo && (
+                        <button
+                          className={'pill surround-filter ' + (surround ? 'on' : '')}
+                          aria-pressed={surround}
+                          onClick={() => setSurround(!surround)}
+                        >
+                          Dolby Atmos / 5.1
+                        </button>
+                      )}
+                      {isSearch && !!catalogTerm && (
+                        <>
+                          <DiscographyView
+                            state={catalog}
+                            region={config.region}
+                            target={target}
+                            pick={selectEdition}
+                            limit={catalogLimit}
+                            more={moreAlbums}
+                            surround={surround}
+                          />
+                          <div className="catalog-heading torrent-heading">
+                            <h2>
+                              Раздачи <small>{items.length}</small>
+                            </h2>
+                            {target && <small>Включая дискографии</small>}
+                          </div>
+                        </>
+                      )}
+                      {popular.length > 0 && (
+                        <section className="popular">
+                          <div className="playlist-heading">
+                            <h2>Популярное</h2>
+                            <small>Включить FLAC</small>
+                          </div>
+                          <div>
+                            {popular.map((group) => (
+                              <button
+                                key={group[0].id}
+                                onClick={() => open({ card: group[0], quick: true, best: group })}
+                              >
+                                <img {...artworkProps(artFor(group[0]))} alt="" />
+                                <span className="truncate">{group[0].name}</span>
+                                <small className="truncate">{group[0].artist}</small>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                      {library.message && (library.loading || items.length > 0 || !library.failure) && (
+                        <div className="notice" role="status">
+                          {library.loading ? (
+                            <LoaderCircle className="animate-spin" size={18} />
+                          ) : (
+                            <button aria-label="Повторить" onClick={() => reload((v) => v + 1)}>
+                              <RefreshCw size={18} />
                             </button>
+                          )}
+                          {library.message}
+                        </div>
+                      )}
+                      {library.loading && !items.length && (
+                        <div className="grid-list skeletons" aria-hidden="true">
+                          {[0, 1, 2, 3].map((n) => (
+                            <div className="skeleton" key={n} />
                           ))}
                         </div>
-                      </section>
-                    )}
-                    {library.message && (library.loading || items.length > 0 || !library.failure) && (
-                      <div className="notice" role="status">
-                        {library.loading ? (
-                          <LoaderCircle className="animate-spin" size={18} />
-                        ) : (
-                          <button aria-label="Повторить" onClick={() => reload((v) => v + 1)}>
-                            <RefreshCw size={18} />
-                          </button>
-                        )}
-                        {library.message}
-                      </div>
-                    )}
-                    {library.loading && !items.length && (
-                      <div className="grid-list skeletons" aria-hidden="true">
-                        {[0, 1, 2, 3].map((n) => (
-                          <div className="skeleton" key={n} />
+                      )}
+                      <div className="grid-list" key={submitted + ':' + refresh}>
+                        {items.slice(0, visibleCount).map((r) => (
+                          <Card
+                            enqueue={library.enqueue}
+                            r={r}
+                            key={r.id}
+                            active={!!r.albums[0] && player.playing && player.same(r.albums[0], player.index)}
+                            busy={!!r.albums[0] && player.loading && player.same(r.albums[0], player.index)}
+                            open={activate}
+                          />
                         ))}
                       </div>
-                    )}
-                    <div className="grid-list" key={submitted + ':' + refresh}>
-                      {items.slice(0, visibleCount).map((r) => (
-                        <Card
-                          enqueue={library.enqueue}
-                          p={player}
-                          r={r}
-                          key={r.id}
-                          open={(quick) => open({ card: r, quick, target })}
-                        />
-                      ))}
-                    </div>
-                    {visibleCount < items.length && (
-                      <button className="pill more-results" onClick={() => showMore((n) => n + 48)}>
-                        Показать ещё · {items.length - visibleCount}
-                      </button>
-                    )}
-                    {!items.length && !library.loading && library.failure && (
-                      <section className="empty unavailable" role="status">
-                        <div className="status-icon">
-                          <WifiOff size={28} />
-                        </div>
-                        <h2>Поиск временно недоступен</h2>
-                        <p>{library.message}</p>
-                        <div className="flex flex-wrap gap-3 justify-center">
-                          <button className="primary" onClick={() => reload((v) => v + 1)}>
-                            <RefreshCw size={16} />
-                            Повторить
-                          </button>
-                          <button className="pill" onClick={() => navigate('settings')}>
-                            <Gear size={16} />
-                            Настройки
-                          </button>
-                        </div>
-                      </section>
-                    )}
-                    {!items.length && !library.loading && !library.failure && (
-                      <div className="empty">
-                        <Settings2 size={30} />
-                        <h2>Нет подходящих раздач</h2>
-                        <p>Измените запрос или сбросьте фильтры.</p>
-                        <button
-                          className="primary"
-                          onClick={() => {
-                            change(defaults)
-                            navigate('home')
-                          }}
-                        >
-                          К каталогу
+                      {visibleCount < items.length && (
+                        <button className="pill more-results" onClick={() => showMore((n) => n + 48)}>
+                          Показать ещё · {items.length - visibleCount}
                         </button>
-                      </div>
-                    )}
-                  </>
-                )}
+                      )}
+                      {!items.length && !library.loading && library.failure && (
+                        <section className="empty unavailable" role="status">
+                          <div className="status-icon">
+                            <WifiOff size={28} />
+                          </div>
+                          <h2>Поиск временно недоступен</h2>
+                          <p>{library.message}</p>
+                          <div className="flex flex-wrap gap-3 justify-center">
+                            <button className="primary" onClick={() => reload((v) => v + 1)}>
+                              <RefreshCw size={16} />
+                              Повторить
+                            </button>
+                            <button className="pill" onClick={() => navigate('settings')}>
+                              <Gear size={16} />
+                              Настройки
+                            </button>
+                          </div>
+                        </section>
+                      )}
+                      {!items.length && !library.loading && !library.failure && (
+                        <div className="empty">
+                          <Settings2 size={30} />
+                          <h2>Нет подходящих раздач</h2>
+                          <p>Измените запрос или сбросьте фильтры.</p>
+                          <button
+                            className="primary"
+                            onClick={() => {
+                              change(defaults)
+                              navigate('home')
+                            }}
+                          >
+                            К каталогу
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </main>
               <footer>
                 {player.error && !full && (
@@ -738,7 +743,7 @@ function Volna() {
                   </div>
                 )}
                 <div className="wrap">
-                  <MiniPlayer p={player} expand={() => showSheet('open')} />
+                  <MiniPlayer p={player} expand={() => setFull(true)} />
                   <nav>
                     {nav.map(({ label, icon: Icon, click, active }) => (
                       <button key={label} onClick={click} className={active ? 'on' : ''}>
@@ -754,7 +759,7 @@ function Volna() {
                 </div>
               </footer>
             </div>
-            {full && <FullPlayer p={player} close={closePlayer} closing={sheet === 'closing'} />}
+            {full && <FullPlayer p={player} close={closePlayer} />}
             {player.error && full && (
               <div className="toast" role="alert">
                 {player.error}

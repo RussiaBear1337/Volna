@@ -125,7 +125,7 @@ test('album search streams official results, looks up the artist, merges formats
   await discography(album.artist, true, new AbortController().signal, () => {})
   assert.equal(calls.length, 4)
 })
-test('every configured indexer expands artist queries, keeping an unlabelled discography in surround mode', async (ctx) => {
+test('every configured indexer expands artist queries, matching a discography only with explicit surround metadata', async (ctx) => {
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     const u = new URL(url)
@@ -139,7 +139,7 @@ test('every configured indexer expands artist queries, keeping an unlabelled dis
     if (u.hostname === 'torrents-csv.com' && query === album.artist + ' Discography')
       return Response.json([{ name: hit.title, info_hash: hash, seeders: 23 }])
     if (u.hostname === 'api.knaben.org' && query === album.artist + ' DTS')
-      return Response.json({ hits: [{ title: hit.title, hash, seeders: 32 }] })
+      return Response.json({ hits: [{ title: hit.title, hash, seeders: 32, tags: ['DTS'] }] })
     return Response.json([])
   })
   const { items } = await search(
@@ -213,8 +213,9 @@ test('discard corrupt names and distinguish a confirmed empty listing from a net
   }
   assert.ok(safeTitle('Wave Project - 1989 [FLAC]'))
   let fail = false
-  ctx.mock.method(globalThis, 'fetch', async () => {
+  ctx.mock.method(globalThis, 'fetch', async (url: string) => {
     if (fail) throw Error('network')
+    if (url.endsWith('/echo')) return new Response('MatriX')
     return Response.json({ hash, file_stats: [] })
   })
   const signal = new AbortController().signal

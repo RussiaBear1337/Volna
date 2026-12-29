@@ -30,6 +30,7 @@ export function audioTags(raw: string) {
   return [
     /\batmos\b/i.test(s) && 'Dolby Atmos',
     /\btrue[ .-]?hd\b/i.test(s) && 'TrueHD',
+    /(?:\be[ .-]?ac[ .-]?3\b|\bdd\+|\bdolby digital plus\b)/i.test(s) && 'EAC3',
     /\b5[.,]1(?:ch)?\b/i.test(s) && '5.1 CH',
     /\b7[.,]1(?:ch)?\b/i.test(s) && '7.1 CH',
     /\b(?:quad(?:raphonic)?|4[.,]0(?:ch)?)\b/i.test(s) && 'Quad',
@@ -42,8 +43,25 @@ export function audioTags(raw: string) {
     /\bmlp\b/i.test(s) && 'MLP',
     /\bsurround\b/i.test(s) && 'Surround',
     /\bjoc\b/i.test(s) && 'JOC',
-    /\b(?:blu[ .-]?ray|pure)[ .-]+audio\b/i.test(s) && 'Blu-ray Audio',
+    /\bblu[ .-]?ray[ .-]+audio\b/i.test(s) && 'Blu-ray Audio',
   ].filter((x): x is string => !!x)
+}
+const spatialMarkers = new Set([
+  'Dolby Atmos',
+  '5.1 CH',
+  '7.1 CH',
+  'TrueHD',
+  'EAC3',
+  'DTS',
+  'DTS-HD',
+  'DTS-HD MA',
+  'SACD',
+  'Surround',
+  'Blu-ray Audio',
+  'Quad',
+])
+export function hasSpatialTag(tags?: string[]) {
+  return tags?.some((tag) => spatialMarkers.has(tag)) ?? false
 }
 export function profileFor(codec: string, profile: string): Profile {
   const c = codecTag(codec)
@@ -136,20 +154,29 @@ export function soundBadge(q: Quality, raw = '') {
       tone: 'classic',
       label:
         (q.channels ? '' : 'Заявлено · ') +
-        ch +
+        (ch === '5.1' ? '5.1 CH' : ch) +
         ' • ' +
         (has('SACD') ? 'SACD' : has('DTS-HD') ? 'DTS-HD' : q.codec ? codecTag(q.codec) : 'Surround'),
     }
   }
   if (q.channels === 8 || (!q.channels && has('7.1 CH')))
     return { tone: 'classic', label: (q.channels ? '' : 'Заявлено · ') + '7.1 CH' }
+  const format = q.tags?.find(
+    (t) => spatialMarkers.has(t) && !['Dolby Atmos', '5.1 CH', '7.1 CH', 'Quad'].includes(t),
+  )
+  if (format && !measured) return { tone: 'classic', label: claimed + format }
+  if (q.profile === 'dts' || q.profile === 'eac3') return { tone: 'classic', label: codecTag(q.codec) }
 }
 export function releaseQuality(r: Release): Quality {
   const tracks = r.albums.flatMap((a) => a.tracks)
   const best =
     tracks.find((t) => t.profile === 'joc' || t.profile === 'truehd-atmos' || t.profile === 'dts-ma') ||
     tracks.find((t) => t.channels || t.profile)
-  return { ...(best || r), caution: releaseCaution(r) }
+  return {
+    ...(best || r),
+    tags: [...new Set([...(r.tags || []), ...(best?.tags || [])])],
+    caution: releaseCaution(r),
+  }
 }
 export function compactTags(r: Release, badge?: string) {
   const covered = (badge || '').toUpperCase()

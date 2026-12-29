@@ -4,7 +4,7 @@ export default {
   appId: 'com.volna.music',
   appName: 'Volna',
   webDir: 'dist',
-  plugins: { App: { disableBackButtonHandler: true }, SystemBars: { style: 'DARK', initialViewportFitValueHint: 'cover' } },
+  plugins: { SystemBars: { style: 'DARK', initialViewportFitValueHint: 'cover' } },
   android: { allowMixedContent: true },
   server: { cleartext: true },
 } satisfies CapacitorConfig

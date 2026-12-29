@@ -1,10 +1,10 @@
 import { Downloads } from './Downloads'
-import { artFor } from './ambient'
+import { artworkProps, artFor } from './ambient'
 import { Playlists, TrackMenu } from './Playlists'
 import type { Player } from './player'
 import type { Config } from './api'
 import { codecTag, codecList } from './quality'
-import { useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { Download, CircleCheck, Heart, Library, Play, Disc3, Music2, Layers3 } from 'lucide-react'
 import { type Release, type Album, type Track } from './catalog'
 import { albumId, complete, likeKey, trackId, useShelf, type Target } from './collection'
@@ -63,18 +63,25 @@ export function SaveFile({
 }
 type Kind = 'Раздачи' | 'Альбомы' | 'Треки' | 'Скачано'
 type Tile = Target & { kind: Kind; offline: boolean }
-function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void }) {
-  const { r, a, t, kind, offline } = tile
+const ArtworkTile = memo(function ArtworkTile({
+  r,
+  a,
+  t,
+  kind,
+  offline,
+  open,
+}: Tile & { open: (s: Selection) => void }) {
+  const ref = useRef<HTMLElement>(null)
   const cover = a ? artFor(a) : artFor(r)
-  const colors = useColors(cover)
+  const colors = useColors(cover, ref)
   const title = t?.name || a?.name || r.name
   const label = t ? 'Трек' : a ? 'Альбом' : 'Раздача'
   const Icon = t ? Music2 : a ? Disc3 : Layers3
   const show = () => open({ card: r, album: a && albumId(a), track: t && trackId(t), offline, quick: !!t })
   return (
-    <article className="card saved-card" data-release={r.id} style={colors}>
+    <article ref={ref} className="card saved-card" data-release={r.id} style={colors}>
       <button className="cover" onClick={show} aria-label={'Открыть ' + label.toLowerCase() + ' ' + title}>
-        <img loading="lazy" decoding="async" src={cover} alt="" />
+        <img loading="lazy" decoding="async" {...artworkProps(cover)} alt="" />
         <span className="disc">
           <Icon size={13} />
           {label}
@@ -110,7 +117,7 @@ function ArtworkTile({ tile, open }: { tile: Tile; open: (s: Selection) => void 
       </div>
     </article>
   )
-}
+})
 export function CollectionView({
   downloads,
   open,
@@ -190,7 +197,7 @@ export function CollectionView({
       )}
       <div className="grid-list" key={filter}>
         {visible.map((tile) => (
-          <ArtworkTile key={tile.r.id + ':' + likeKey(tile)} tile={tile} open={open} />
+          <ArtworkTile key={tile.r.id + ':' + likeKey(tile)} {...tile} open={open} />
         ))}
       </div>
     </>

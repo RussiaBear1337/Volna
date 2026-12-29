@@ -108,34 +108,76 @@ export function candidate(item: Hit, config: Config): Candidate | null {
   }
 }
 
-class ConnectionError extends Error {}
+export class ConnectionError extends Error {}
+export class PeerTimeout extends Error {
+  constructor() {
+    super('За 20 секунд TorrServe не получил список файлов. Попробуйте ещё раз или выберите другую раздачу.')
+  }
+}
+export const metadataTimeout = 20_000
+export type PeerStatus = { phase: 'checking' | 'waiting'; started: number; peers?: number; seeds?: number }
+type Report = (status: PeerStatus) => void
 
-export async function verify(hit: Candidate, base: string, signal: AbortSignal) {
+function pause(ms: number, signal: AbortSignal) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    function cancel() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+export async function verify(hit: Candidate, base: string, signal: AbortSignal, report?: Report) {
+  signal.throwIfAborted()
+  const server = base.replace(/\/+$/, '')
+  report?.({ phase: 'checking', started: Date.now() })
+  try {
+    // /echo returns the plain text Matrix version, not JSON.
+    const echo = await request<string>(server + '/echo', signal, {}, undefined, false, 3500, true)
+    if (!echo?.trim() || /^\s*</.test(echo)) throw Error('Нет ответа TorrServe')
+  } catch {
+    signal.throwIfAborted()
+    throw new ConnectionError('TorrServe недоступен. Проверьте запуск сервера и адрес ' + server + '.')
+  }
+  signal.throwIfAborted()
+  const started = Date.now()
+  const left = () => Math.max(0, started + metadataTimeout - Date.now())
   async function post(body: object) {
+    signal.throwIfAborted()
+    const remaining = left()
+    if (!remaining) throw new PeerTimeout()
     try {
-      return await request<Torrent>(base + '/torrents', signal, {}, body)
+      const result = await request<Torrent>(server + '/torrents', signal, {}, body, false, remaining)
+      signal.throwIfAborted()
+      if (!left()) throw new PeerTimeout()
+      return result
     } catch (e) {
       signal.throwIfAborted()
-      // A rejected magnet or missing torrent does not mean the server is offline.
-      if (e instanceof Error && /^HTTP (?:400|404|409|422|5\d\d)$/.test(e.message)) throw e
-      throw new ConnectionError('TorrServe недоступен')
+      if (!left() || (e instanceof Error && e.message === 'Время ожидания истекло')) throw new PeerTimeout()
+      if (e instanceof Error && /^HTTP \d+$/.test(e.message)) throw e
+      throw new ConnectionError('Потеряно соединение с TorrServe. Проверьте сервер и повторите запрос.')
     }
   }
+  report?.({ phase: 'waiting', started })
   let info = await post({ action: 'add', link: hit.link, save_to_db: false, category: 'music' })
-  if (!info.hash) throw Error('Нет хеша TorrServe')
-  for (let i = 0; !info.file_stats?.length && i < 12; i++) {
-    // TorrServe omits file_stats while resolving metadata (stat 0/1).
+  const hash = info?.hash
+  if (!hash) throw Error('Нет хеша TorrServe')
+  while (!info.file_stats?.length) {
+    // A pending magnet may temporarily report an empty tree.
     if (Array.isArray(info.file_stats) && (info.stat == null || info.stat === 2 || info.stat === 3))
       return null
-    await new Promise((resolve) => setTimeout(resolve, 900))
-    signal.throwIfAborted()
-    info = await post({ action: 'get', hash: info.hash })
+    report?.({ phase: 'waiting', started, peers: info.total_peers, seeds: info.connected_seeders })
+    await pause(Math.min(900, left()), signal)
+    info = await post({ action: 'get', hash })
+    if (!info || (info.hash && info.hash !== hash)) throw Error('Неверный ответ TorrServe')
   }
-  if (!info.file_stats?.length) {
-    if (Array.isArray(info.file_stats) && info.stat !== 0 && info.stat !== 1) return null
-    throw Error('Нет списка файлов')
-  }
-  return inspect(hit, info, base)
+  return inspect(hit, { ...info, hash }, server)
 }
 
 async function findCandidates(
@@ -198,10 +240,19 @@ export async function search(
   artist?: string,
   cache?: FeedCache,
 ) {
+  const previews = new WeakMap<Candidate, Release>()
   function batch(hits: Candidate[]) {
     signal.throwIfAborted()
     const seen = new Set<string>()
-    const cards = hits.map(preview).filter((r) => !seen.has(r.id) && seen.add(r.id))
+    const cards = hits
+      .map((hit) => {
+        const cached = previews.get(hit)
+        if (cached) return cached
+        const release = preview(hit)
+        previews.set(hit, release)
+        return release
+      })
+      .filter((r) => !seen.has(r.id) && seen.add(r.id))
     onBatch(cards)
     return cards
   }
@@ -217,10 +268,13 @@ export async function search(
   return { items: batch(candidates), unavailable }
 }
 
-export async function resolveRelease(card: Release, base: string, signal: AbortSignal) {
-  if (card.demo || !card.link) return card
-  const { id, albums, cover, link, ...meta } = card
-  const verified = await verify({ ...meta, link }, base, signal)
+export async function resolveRelease(card: Release, base: string, signal: AbortSignal, report?: Report) {
+  if (card.demo) return card
+  const { id, albums, cover, link: savedLink, ...meta } = card
+  const hash = canonicalHash(card.hash) || canonicalHash(card.id)
+  const link = savedLink?.trim() || (hash ? 'magnet:?xt=urn:btih:' + hash : '')
+  if (!link) throw Error('Отсутствует ссылка на раздачу')
+  const verified = await verify({ ...meta, link }, base, signal, report)
   signal.throwIfAborted()
   if (!verified) return null
   for (const a of verified.albums) {

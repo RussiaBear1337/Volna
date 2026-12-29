@@ -35,7 +35,7 @@ type MB = {
 const apple = 'https://itunes.apple.com/'
 const brainz = 'https://musicbrainz.org/ws/2/'
 const mbHeaders: Record<string, string> = native
-  ? { 'User-Agent': 'Volna/1.4.2 (https://github.com/RussiaBear1337/Volna)' }
+  ? { 'User-Agent': 'Volna/1.4.3 (https://github.com/RussiaBear1337/Volna)' }
   : {}
 import { largeMemory } from './native'
 const cache = new Map<string, Metadata>()

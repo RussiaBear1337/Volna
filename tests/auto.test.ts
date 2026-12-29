@@ -117,6 +117,7 @@ test('clicking a result verifies the tree and suppresses cue and image torrents'
     if (url.includes('solidtorrents.to')) return Response.json([bay, { ...bay, info_hash: c, seeders: '41' }])
     if (url.includes('torrents-csv.com')) return Response.json({ torrents: [csv] })
     if (url.startsWith('https://')) return Response.json([])
+    if (url === initial.torr + '/echo') return new Response('MatriX')
     assert.equal(url, initial.torr + '/torrents')
     const body = JSON.parse(opts.body as string)
     assert.equal(body.action, 'add')
@@ -201,6 +202,7 @@ test('one rejected magnet does not stop the remaining file checks', async (ctx) 
         Array.from({ length: 5 }, (_, i) => ({ ...bay, info_hash: i.toString() + a.slice(1) })),
       )
     if (url.startsWith('https://')) return Response.json([])
+    if (url === initial.torr + '/echo') return new Response('MatriX')
     const hash = new URL(JSON.parse(opts.body as string).link).searchParams.get('xt')!.split(':').at(-1)!
     if (!hash.startsWith('4')) return new Response(null, { status: 400 })
     return Response.json({

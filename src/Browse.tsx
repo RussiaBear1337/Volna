@@ -1,4 +1,4 @@
-import { artFor } from './ambient'
+import { artworkProps, artFor } from './ambient'
 import { compactTags, qualityName, releaseQuality, soundBadge, caution, warnings } from './surround'
 import { TrackMenu } from './Playlists'
 import { Backup, Convert, MagnetAction } from './DeviceActions'
@@ -22,7 +22,7 @@ import {
   Wifi,
 } from 'lucide-react'
 import { Like, SaveFile } from './CollectionView'
-import { useState, useRef, useEffect, type RefObject } from 'react'
+import { memo, useState, useRef, useEffect, type RefObject } from 'react'
 import { rateText, resolution, sizeText, time, type Release, type Album } from './catalog'
 import { initial, normalize, type Config } from './api'
 import { useColors } from './theme'
@@ -95,10 +95,11 @@ function Stats({ r }: { r: Release }) {
 type CardProps = {
   enqueue: RefObject<(r: Release) => void>
   r: Release
-  p: Player
-  open: (quick?: boolean) => void
+  active: boolean
+  busy: boolean
+  open: (card: Release, quick?: boolean) => void
 }
-export function Card({ r, p, open, enqueue }: CardProps) {
+export const Card = memo(function Card({ r, active, busy, open, enqueue }: CardProps) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (r.demo || r.cover || !ref.current) return
@@ -120,12 +121,11 @@ export function Card({ r, p, open, enqueue }: CardProps) {
   }, [r.title, enqueue])
   const first = r.albums[0]
   const src = (r.albums.length === 1 && first?.cover) || artFor(r)
-  const colors = useColors(src)
-  const current = first && p.same(first, p.index)
+  const colors = useColors(src, ref)
   return (
     <article ref={ref} className="card" data-release={r.id} style={colors}>
-      <button className="cover" onClick={() => open()} aria-label={'Открыть ' + r.title}>
-        <img loading="lazy" decoding="async" src={src} alt="" />
+      <button className="cover" onClick={() => open(r)} aria-label={'Открыть ' + r.title}>
+        <img loading="lazy" decoding="async" {...artworkProps(src)} alt="" />
         {r.albums.length > 1 && (
           <span className="disc">
             <Layers3 size={15} /> Альбомы · {r.albums.length}
@@ -133,15 +133,15 @@ export function Card({ r, p, open, enqueue }: CardProps) {
         )}
       </button>
       <button
-        className={'quick ' + (current && p.playing ? 'active' : '')}
-        aria-label={(current && p.playing ? 'Пауза ' : 'Слушать ') + r.name}
-        onClick={() => (current ? p.toggle() : r.demo ? void p.start(first, 0) : open(true))}
+        className={'quick ' + (active ? 'active' : '')}
+        aria-label={(active ? 'Пауза ' : 'Слушать ') + r.name}
+        onClick={() => open(r, true)}
       >
-        <PlayIcon active={current && p.playing} busy={current && p.loading} size={19} />
+        <PlayIcon active={active} busy={busy} size={19} />
       </button>
       <div className="card-body">
         <div className="card-title">
-          <button className="min-w-0 text-left grow" onClick={() => open()} title={r.title}>
+          <button className="min-w-0 text-left grow" onClick={() => open(r)} title={r.title}>
             <h2 className="truncate">{r.name}</h2>
             <p className="truncate">
               {r.artist || r.tracker}
@@ -155,7 +155,7 @@ export function Card({ r, p, open, enqueue }: CardProps) {
       </div>
     </article>
   )
-}
+})
 
 type DetailProps = { r: Release; album?: Album; p: Player; back: () => void; pick: (i: number) => void }
 export function Detail({ r, album, p, back, pick }: DetailProps) {
@@ -171,7 +171,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
       </div>
       <div className="details-layout">
         <div className="album-info">
-          <img src={artFor(album || r)} alt="" />
+          <img {...artworkProps(artFor(album || r))} alt="" />
           <div>
             <h1>
               {album?.name || r.name}
@@ -238,7 +238,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
               {r.albums.map((item, i) => (
                 <div className="row song" data-disc={i} key={item.tracks[0].url}>
                   <button className="song-main" onClick={() => pick(i)}>
-                    <img loading="lazy" src={artFor(item)} alt="" />
+                    <img loading="lazy" {...artworkProps(artFor(item))} alt="" />
                     <span className="grow min-w-0">
                       <strong className="block truncate">
                         {item.name}

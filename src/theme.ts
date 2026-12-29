@@ -1,6 +1,6 @@
 import { ambientPalette } from './ambient'
 import ColorThief from 'colorthief/dist/color-thief.mjs'
-import { createContext, useContext, useEffect, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 type Palette = { accent: string; shade: string; glow: string; mist: string }
 const idle: Palette = { accent: 'rgb(91,236,215)', shade: '#121212', glow: '#121212', mist: '#121212' }
@@ -61,10 +61,10 @@ export function palette(img: HTMLImageElement) {
   }
 }
 export const DynamicContext = createContext(true)
-export function useColors(src?: string) {
+export function useColors(src?: string, card?: RefObject<HTMLElement | null>) {
   const dynamic = useContext(DynamicContext)
   if (!dynamic) src = undefined
-  const [value, set] = useState(ambientPalette(src || '') ?? cache.get(src || '') ?? idle)
+  const [value, set] = useState(() => ambientPalette(src || '') ?? cache.get(src || '') ?? idle)
   useEffect(() => {
     if (!src) {
       set(idle)
@@ -77,9 +77,14 @@ export function useColors(src?: string) {
       set(known)
       return
     }
+    if (src.startsWith('linear-gradient(')) {
+      set(idle)
+      return
+    }
     const image = new Image()
     image.decoding = 'async'
-    image.onload = () => {
+    let idleJob: number | undefined
+    const sample = () => {
       try {
         const p = palette(image)
         remember(src, image)
@@ -90,12 +95,31 @@ export function useColors(src?: string) {
         set(idle)
       }
     }
+    image.onload = () => {
+      if (card && typeof requestIdleCallback === 'function')
+        idleJob = requestIdleCallback(sample, { timeout: 850 })
+      else sample()
+    }
     image.onerror = () => set(idle)
-    image.src = src
+    const observer =
+      card?.current && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              if (!entries.some((i) => i.isIntersecting)) return
+              observer?.disconnect()
+              image.src = src!
+            },
+            { rootMargin: '100px' },
+          )
+        : undefined
+    if (observer && card?.current) observer.observe(card.current)
+    else image.src = src
     return () => {
+      if (idleJob !== undefined) cancelIdleCallback(idleJob)
+      observer?.disconnect()
       image.onload = image.onerror = null
     }
-  }, [src])
+  }, [src, card])
   return {
     '--accent': value.accent,
     '--shade': value.shade,

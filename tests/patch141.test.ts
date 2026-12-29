@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ambient } from '../src/ambient'
+import { ambient, artworkProps } from '../src/ambient'
 import { initial, restoreConfig } from '../src/api'
 import { identify } from '../src/art'
 import { describe, inspect, type Quality, type Release } from '../src/catalog'
@@ -41,10 +41,11 @@ test('remove studio tags on either side while preserving artist and numeric titl
     assert.equal(cleanTerm('Ocean ' + suffix), 'Ocean')
   }
   assert.equal(cleanTerm('1989 [FLAC]'), '1989')
-  const svg = decodeURIComponent(ambient('A', 'Ocean'))
-  assert.match(svg, /linearGradient id="silk"/)
+  const props = artworkProps(ambient('A', 'Ocean'))
+  assert.match(props.style!.backgroundImage, /^linear-gradient\(/)
+  const svg = decodeURIComponent(props.src)
   assert.match(svg, /stroke="#fff".*opacity=".30"/)
-  assert.doesNotMatch(svg, /radialGradient/)
+  assert.doesNotMatch(svg, /filter|radialGradient|feTurbulence/)
 })
 test('unmatched albums no longer borrow artist artwork or a popular release', async (ctx) => {
   const calls: string[] = []

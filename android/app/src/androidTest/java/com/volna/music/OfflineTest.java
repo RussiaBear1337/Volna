@@ -123,7 +123,7 @@ public class OfflineTest {
             waitForPage(
                     app,
                     "document.querySelector('.settings .version')?.textContent.includes('Volna"
-                        + " Lite')");
+                            + " Lite')");
             evaluate(app, "document.querySelector('.settings .fake-toggle').click();true");
             waitForPage(app, "document.querySelector('.settings .fake-toggle[aria-checked=true]')");
             // Persist an explicit static theme and surface across the flavor change.
@@ -136,7 +136,7 @@ public class OfflineTest {
             waitForPage(
                     app,
                     "document.querySelector('.settings"
-                        + " .mode-toggle:first-of-type[aria-checked=true]')");
+                            + " .mode-toggle:first-of-type[aria-checked=true]')");
             evaluate(app, "document.querySelector('.settings .primary').click();true");
             waitForPage(app, "document.querySelector('.card .like:enabled')");
             evaluate(app, "document.querySelector('.card .like').click();true");
@@ -160,8 +160,33 @@ public class OfflineTest {
             waitForPage(
                     app,
                     "document.querySelector('.settings .version')?.textContent.includes('Volna"
-                        + " Full')");
+                            + " Full')");
             waitForPage(app, "document.querySelector('.settings .fake-toggle[aria-checked=true]')");
+            waitForPage(
+                    app,
+                    "getComputedStyle(document.querySelector('.status-bar-spacer')).position==='fixed'");
+            evaluate(
+                    app,
+                    "window.backAnimations=[];document.addEventListener('animationstart',e=>backAnimations.push(e.animationName));true");
+            InstrumentationRegistry.getInstrumentation()
+                    .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            waitForPage(app, "document.querySelector('.saved-card h2')?.textContent==='Tidal'");
+            evaluate(
+                    app,
+                    "window.returnNode=document.querySelector('.saved-card');returnNode.querySelector('.cover').click();true");
+            waitForPage(app, "document.querySelector('.detail .song')");
+            InstrumentationRegistry.getInstrumentation()
+                    .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            waitForPage(
+                    app,
+                    "!document.querySelector('.detail') &&"
+                        + " window.returnNode===document.querySelector('.saved-card') &&"
+                        + " window.returnNode.offsetHeight>0");
+            assertEquals(
+                    "false",
+                    evaluate(
+                            app,
+                            "window.backAnimations.some(k=>['lift-in','page-in','sheet-up'].includes(k))"));
         }
     }
 

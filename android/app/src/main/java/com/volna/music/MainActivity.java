@@ -4,9 +4,6 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Bundle;
 
-import androidx.activity.BackEventCompat;
-import androidx.activity.OnBackPressedCallback;
-import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 
@@ -55,45 +52,6 @@ public class MainActivity extends BridgeActivity {
         }
         if (android.os.Build.VERSION.SDK_INT >= 29)
             getWindow().setNavigationBarContrastEnforced(false);
-        getOnBackPressedDispatcher()
-                .addCallback(
-                        this,
-                        new OnBackPressedCallback(true) {
-                            private void emit(String action, float progress, int edge) {
-                                if (bridge == null) return;
-                                bridge.getWebView()
-                                        .evaluateJavascript(
-                                                "window.dispatchEvent(new"
-                                                    + " CustomEvent('volnaBack',{detail:{action:'"
-                                                        + action
-                                                        + "',progress:"
-                                                        + progress
-                                                        + ",edge:"
-                                                        + edge
-                                                        + "}}))",
-                                                null);
-                            }
-
-                            @Override
-                            public void handleOnBackStarted(@NonNull BackEventCompat event) {
-                                emit("start", event.getProgress(), event.getSwipeEdge());
-                            }
-
-                            @Override
-                            public void handleOnBackProgressed(@NonNull BackEventCompat event) {
-                                emit("progress", event.getProgress(), event.getSwipeEdge());
-                            }
-
-                            @Override
-                            public void handleOnBackCancelled() {
-                                emit("cancel", 0, 0);
-                            }
-
-                            @Override
-                            public void handleOnBackPressed() {
-                                emit("commit", 1, 0);
-                            }
-                        });
     }
 
     @Override
