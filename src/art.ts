@@ -7,7 +7,6 @@ export { cleanTerm } from './names'
 
 type Identity = { artist: string; name: string }
 export type Metadata = Identity & {
-  artistArt?: boolean
   year?: string
   cover?: string
   itunes?: number
@@ -100,7 +99,7 @@ async function deezer(id: Identity, signal: AbortSignal) {
 }
 
 let nextBrainz = 0
-async function mbRequest<T>(path: string, signal: AbortSignal) {
+export async function mbRequest<T>(path: string, signal: AbortSignal) {
   // Reserve only when sending. A cancelled search cannot leave a long queue of reservations.
   while (Date.now() < nextBrainz) {
     signal.throwIfAborted()
@@ -143,7 +142,7 @@ async function image(url: string | undefined, signal: AbortSignal) {
 }
 
 const images = createStore('volna-images', 'covers')
-type Cached = { url: string; meta: Metadata; expires?: number }
+type Cached = { url: string; meta: Metadata & { artistArt?: boolean }; expires?: number }
 function address(region: Region, id: Identity) {
   return 'volna.art.' + region + ':' + comparable(id.artist) + ':' + comparable(id.name)
 }
@@ -152,13 +151,20 @@ export function cachedArt(artist: string, name: string, region: Region): Cached 
     const hit = JSON.parse(
       localStorage.getItem(address(region, clean(artist, name))) || 'null',
     ) as Cached | null
-    if (hit && (!hit.expires || hit.expires > Date.now())) return hit
+    if (
+      hit?.meta &&
+      !hit.meta.artistArt &&
+      matches(clean(artist, name), hit.meta.artist, hit.meta.name) &&
+      (!hit.expires || hit.expires > Date.now())
+    )
+      return hit
   } catch {
     return
   }
 }
 function saveURL(id: Identity, region: Region, url: string, meta: Metadata) {
   try {
+    if (!matches(id, meta.artist, meta.name)) return
     const key = address(region, id)
     const keys = Object.keys(localStorage).filter((k) => k.startsWith('volna.art.'))
     if (keys.length >= 260 && !keys.includes(key)) {
@@ -168,10 +174,7 @@ function saveURL(id: Identity, region: Region, url: string, meta: Metadata) {
       if (prev?.url) for (const px of [300, 600]) void del(atSize(prev.url, px), images).catch(() => {})
     }
     const { cover, ...small } = meta
-    localStorage.setItem(
-      key,
-      JSON.stringify({ url, meta: small, expires: meta.artistArt ? Date.now() + 86400000 : undefined }),
-    )
+    localStorage.setItem(key, JSON.stringify({ url, meta: small }))
   } catch {
     /* Only the artwork cache is optional. */
   }
@@ -190,66 +193,27 @@ async function loadCover(url: string, size: number, signal: AbortSignal) {
   if (data && typeof indexedDB !== 'undefined') void set(path, data, images).catch(() => {})
   return data
 }
-// Share one artist lookup for misses from the same search. Never inherit another album's ID or year.
-const artists = new WeakMap<AbortSignal, Map<string, Promise<{ cover: string; url: string } | undefined>>>()
-function artistArt(artist: string, region: Region, signal: AbortSignal, size: number) {
-  const key = [region, size, comparable(artist)].join(':')
-  let pending = artists.get(signal)
-  if (!pending) {
-    pending = new Map()
-    artists.set(signal, pending)
+// A 1.4.1 artist fallback could be saved with exactly the requested album's labels.
+export function legacyArt(artist: string, name: string) {
+  try {
+    const id = clean(artist, name)
+    return (['ru', 'global'] as const).some((region) => {
+      const row = JSON.parse(localStorage.getItem(address(region, id)) || 'null')
+      return !!row?.meta?.artistArt
+    })
+  } catch {
+    return false
   }
-  async function lookup() {
-    const who = encodeURIComponent(artist)
-    if (region === 'global') {
-      try {
-        const data = await request<{ data: { name: string; picture_big?: string }[] }>(
-          'https://api.deezer.com/search/artist?limit=6&q=' + who,
-          signal,
-          {},
-          undefined,
-          false,
-          2600,
-        )
-        const url = data.data.find((a) => comparable(a.name) === comparable(artist))?.picture_big
-        if (url) {
-          const cover = await loadCover(url, size, signal)
-          if (cover) return { url, cover }
-        }
-      } catch {
-        signal.throwIfAborted()
-      }
-    }
-    const rows = await request<{ results: Apple[] }>(
-      apple + 'search?entity=song&attribute=artistTerm&media=music&limit=12&term=' + who,
-      signal,
-      {},
-      undefined,
-      false,
-      3200,
-    )
-    const urls = new Set(
-      rows.results
-        .filter((a) => a.artistName && comparable(a.artistName) === comparable(artist))
-        .map((a) => fullArt(a.artworkUrl100))
-        .filter(Boolean),
-    )
-    for (const url of [...urls].slice(0, 2)) {
-      if (!url) continue
-      const cover = await loadCover(url, size, signal).catch(() => undefined)
-      if (cover) return { url, cover }
-      signal.throwIfAborted()
-    }
+}
+
+export async function catalogArt(meta: Metadata, url: string, region: Region, signal: AbortSignal) {
+  const cover = await loadCover(url, 300, signal)
+  signal.throwIfAborted()
+  if (cover) {
+    const { artist, name, year, itunes, mbid } = meta
+    saveURL({ artist, name }, region, url, { artist, name, year, itunes, mbid })
   }
-  if (!pending.has(key))
-    pending.set(
-      key,
-      lookup().catch(() => {
-        signal.throwIfAborted()
-        return undefined
-      }),
-    )
-  return pending.get(key)!
+  return cover
 }
 async function resolve(id: Identity, region: Region, signal: AbortSignal, size: number) {
   const album = !!id.name && !/^(?:discography|дискография)$/i.test(id.name)
@@ -282,13 +246,6 @@ async function resolve(id: Identity, region: Region, signal: AbortSignal, size: 
       signal.throwIfAborted()
     }
   }
-  if (!result?.cover && comparable(id.artist) && !/^(?:various artists|va|сборник)$/i.test(id.artist)) {
-    const fallback = await artistArt(id.artist, region, signal, size)
-    if (fallback) {
-      result = { ...(result || id), cover: fallback.cover, artistArt: true }
-      saveURL(id, region, fallback.url, result)
-    }
-  }
   return result
 }
 
@@ -312,7 +269,7 @@ export function identify(
   if (pending) return pending
   const task = resolve(id, region, signal, size).then((meta) => {
     signal.throwIfAborted()
-    if (meta?.cover && !meta.artistArt) remember(cache, key, meta)
+    if (meta?.cover) remember(cache, key, meta)
     return meta
   })
   requests.set(key, task)
@@ -365,7 +322,7 @@ export async function enrichAlbum(album: Album, signal: AbortSignal, region: Reg
     const match = await itunes(id, signal, album.tracks[0].name).catch(() => undefined)
     if (match) {
       const cover = match.url && (await loadCover(match.url, 600, signal).catch(() => undefined))
-      meta = { ...match, cover: cover || meta?.cover, artistArt: !cover && meta?.artistArt }
+      meta = { ...match, cover: cover || meta?.cover }
       if (cover && match.url) saveURL(id, region, match.url, meta)
     }
   }
@@ -373,7 +330,6 @@ export async function enrichAlbum(album: Album, signal: AbortSignal, region: Reg
   if (!meta) return
   Object.assign(album, labels(meta))
   update()
-  if (meta.artistArt && !meta.itunes && !meta.mbid) return
   const key = [meta.itunes, meta.mbid, comparable(meta.artist), comparable(meta.name)].join(':')
   let list = tracks.get(key)
   if (!list) {

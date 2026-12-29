@@ -56,7 +56,7 @@ export function attachOrigin(r: Release) {
   return r
 }
 export type TorrentFile = { id: number; path: string; length: number }
-export type Torrent = { hash: string; torrent_size?: number; file_stats?: TorrentFile[] }
+export type Torrent = { hash: string; stat?: number; torrent_size?: number; file_stats?: TorrentFile[] }
 export type Candidate = Omit<Release, 'albums' | 'id'> & { link: string }
 export const formats = [
   'FLAC',
@@ -119,9 +119,29 @@ const imageFile =
   /^(?:(?:cd|disc|disk|диск|side|сторона)[ ._-]*[a-zа-я\d]*|album|tracks|full[ ._-]*album|[ab])$/i
 const software =
   /(?:\b(?:4k[\s.-]*youtube|media[\s.-]*studio|converter|crack(?:ed)?|re[\s.-]?pack|portable|x64|x86|setup|installer)\b|\.(?:exe|dmg)\b)/i
+export function brokenTitle(title: string) {
+  const s = title.normalize('NFKC').replaceAll('_', ' ').trim()
+  if (!s || s.length > 1024 || /[\u0000-\u001f\ufffd]|[\ud800-\udfff]/u.test(s)) return true
+  if (
+    /^(?:undefined|null|unknown|untitled|n\/a|no results.*|access denied|без названия|нет результатов)(?:\s*[\[(].*)?$/i.test(
+      s,
+    )
+  )
+    return true
+  if (/^(?:https?:\/\/|magnet:|[a-f0-9]{32,64}$)|<[^>]*>|\s[-–—]\s*$|\.{3,}\s*$|\[[^\]]*$/i.test(s))
+    return true
+  const label = s
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(
+      /\b(?:flac|mp3|wav|lossless|web|atmos|truehd|sacd|dts|alac|aac|dsd|aiff|m4a|kbps|khz|bit|rip|cd|stereo|surround|dolby)\b/gi,
+      '',
+    )
+  if (!/\p{L}/u.test(label) && !/^\d{1,4}$/.test(s)) return true
+  return /(?:^|\s)[–—-]\s*(?:\?+|\.{2,}|unknown|untitled|undefined|null)(?:\s+[\[(].*)?$/i.test(s)
+}
 export function safeTitle(title: string) {
   const name = title.normalize('NFKC').replaceAll('_', ' ')
-  return !imageTag.test(name) && !software.test(name)
+  return !imageTag.test(name) && !software.test(name) && !brokenTitle(name)
 }
 
 export function quality(label: string): Partial<Quality> {
@@ -171,6 +191,7 @@ export function inspect(hit: Candidate, torrent: Torrent, base: string): Release
   const groups = new Map<string, Track[]>()
   const ids = new Set<number>()
   for (const f of torrent.file_stats) {
+    if (!f || typeof f.path !== 'string') return null
     const path = f.path.replaceAll('\\', '/')
     if (/\.(cue|iso|nrg|img|cue\.txt)$/i.test(path)) return null
     const ext = path.split('.').at(-1)?.toLowerCase() || ''

@@ -46,7 +46,7 @@ test('remove studio tags on either side while preserving artist and numeric titl
   assert.match(svg, /stroke="#fff".*opacity=".30"/)
   assert.doesNotMatch(svg, /radialGradient/)
 })
-test('artist fallback uses a matching artist only, without copying another release or track list', async (ctx) => {
+test('unmatched albums no longer borrow artist artwork or a popular release', async (ctx) => {
   const calls: string[] = []
   ctx.mock.method(globalThis, 'fetch', async (url: string) => {
     calls.push(url)
@@ -81,17 +81,9 @@ test('artist fallback uses a matching artist only, without copying another relea
     'ru',
     300,
   )
-  assert.equal(info?.name, 'Rare Album')
-  assert.equal(info?.artistArt, true)
-  assert.equal(info?.itunes, undefined)
-  assert.equal(info?.year, undefined)
-  assert.match(info!.cover!, /^data:image\/jpeg/)
-  assert.ok(calls.some((url) => url.includes('/sample/300x300bb')))
-  assert.ok(!calls.some((url) => url.includes('/wrong/') || url.includes('deezer')))
-  assert.ok(
-    calls.findIndex((url) => url.includes('artistTerm')) >
-      calls.findIndex((url) => url.includes('musicbrainz')),
-  )
+  assert.equal(info, undefined)
+  assert.ok(calls.some((url) => url.includes('musicbrainz.org')))
+  assert.ok(!calls.some((url) => /artistTerm|mzstatic|deezer/.test(url)))
 })
 test('distinguish MP4 JOC extension from plain EC-3, TrueHD and DTS-HD MA', () => {
   const box = Uint8Array.of(0, 0, 0, 15, 100, 101, 99, 51, 24, 0, 0, 0, 0, 1, 16)
@@ -132,7 +124,11 @@ test('warnings use measured audio, respect both exact thresholds and keep a weak
   const [item] = combinePublic([
     {
       source: 'Test',
-      rows: ['FLAC 5.1', 'FLAC Upmix 5.1'].map((name, i) => ({ name, hash, seeders: 20 - i })),
+      rows: ['Volna - Ocean FLAC 5.1', 'Volna - Ocean FLAC Upmix 5.1'].map((name, i) => ({
+        name,
+        hash,
+        seeders: 20 - i,
+      })),
     },
   ])
   assert.equal(item.seeds, 20)

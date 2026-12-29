@@ -1,13 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { native, probe, search, resolveRelease, type Config } from './api'
 import { identify, labels, enrichAlbum, type Metadata } from './art'
 import { service } from './bridge'
 import { attachOrigin, average, type Album, type Release } from './catalog'
 import { releaseCaution, type Caution } from './surround'
+import { folderIndex, type Edition } from './discography'
 import { demo } from './demo'
 import { waitForTransfers } from './transfers'
 
-export function useLibrary(config: Config, query: string, refresh: number, surround = false) {
+export function useLibrary(
+  config: Config,
+  query: string,
+  refresh: number,
+  surround = false,
+  artist?: string,
+) {
   const [results, set] = useState<Release[]>([])
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(!config.demo)
@@ -15,6 +22,11 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
   const enqueue = useRef<(row: Release) => void>(() => {})
   const flagged = useRef(new Map<string, Caution>())
   const hidden = useRef(new Set<string>())
+  // Do not share private indexer results with another profile or an explicit refresh.
+  const cache = useMemo(
+    () => new Map(),
+    [config.region, config.indexer, config.key, config.provider, config.proxy, config.demo, refresh],
+  )
   useEffect(() => {
     if (native && !config.demo && /^http:\/\/(?:127\.0\.0\.1|localhost):8090\/?$/.test(config.torr))
       void service.ensureLocalServer().catch(() => {})
@@ -81,6 +93,8 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
         if (visible.length) setLoading(false)
       },
       surround,
+      artist,
+      cache,
     )
       .then(({ unavailable, items }) => {
         if (!signal.aborted && unavailable.length && !items.length)
@@ -104,6 +118,7 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
     config.region,
     config.demo,
     query,
+    artist,
     refresh,
     surround,
   ])
@@ -125,7 +140,7 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
           ? {
               ...r,
               caution: flagged.current.get(r.id) ?? r.caution,
-              cover: r.cover || card.cover || r.albums[0]?.cover,
+              cover: r.cover || card.cover || (r.albums.length === 1 ? r.albums[0]?.cover : undefined),
             }
           : card,
       ),
@@ -135,6 +150,7 @@ export function useLibrary(config: Config, query: string, refresh: number, surro
 }
 
 export type Selection = {
+  target?: Edition
   best?: Release[]
   card: Release
   album?: string
@@ -147,13 +163,14 @@ export function useDetail(
   config: Config,
   index: number | undefined,
   library: ReturnType<typeof useLibrary>,
-): { error?: string; removed?: boolean; release?: Release } {
+): { error?: string; removed?: boolean; release?: Release; matchIndex?: number } {
   const base = config.torr
   const [state, set] = useState<{
     selection: Selection
     release?: Release
     error?: string
     removed?: boolean
+    matchIndex?: number
   }>()
   const focus = useRef(index)
   focus.current = index
@@ -163,10 +180,12 @@ export function useDetail(
     const signal = controller.signal
     async function open(chosen: Selection) {
       let release: Release | null = null
+      let rejected = 0
       for (const row of chosen.best || [chosen.card]) {
         try {
           const checked = await resolveRelease(row, base, signal)
           if (!checked) {
+            rejected++
             library.hide(row.id)
             continue
           }
@@ -177,6 +196,11 @@ export function useDetail(
           if (signal.aborted || !chosen.best) throw e
         }
       }
+      if (signal.aborted) return
+      if (!release && rejected === (chosen.best?.length ?? 1)) {
+        set({ selection: chosen, removed: true })
+        return
+      }
       if (chosen.best && !release) {
         set({
           selection: chosen,
@@ -184,27 +208,23 @@ export function useDetail(
         })
         return
       }
-      if (signal.aborted) return
-      if (!release) {
-        library.hide(chosen.card.id)
-        set({
-          selection: chosen,
-          removed: true,
-          error: 'В раздаче есть CUE, цельный образ или папка без отдельных треков. Она скрыта из поиска.',
-        })
-        return
+      if (!release) return
+      const matchIndex = chosen.target ? folderIndex(release.albums, chosen.target) : undefined
+      if (chosen.target && matchIndex !== undefined && matchIndex >= 0) {
+        const { artist, name, year } = chosen.target
+        Object.assign(release.albums[matchIndex], { artist, name, ...(year && { year }) })
       }
       attachOrigin(release)
       function publish() {
         if (signal.aborted || !release) return
         const current = { ...release, albums: [...release.albums] }
-        set({ selection: chosen, release: current })
+        set({ selection: chosen, release: current, matchIndex })
         library.update(current)
       }
       publish()
       const albums = release.albums
       const order = <T extends { album: Album }>(items: T[]) => {
-        const current = items.findIndex((i) => i.album === albums[focus.current ?? 0])
+        const current = items.findIndex((i) => i.album === albums[focus.current ?? matchIndex ?? 0])
         return items.splice(Math.max(0, current), 1)[0]
       }
       const art = albums.map((album) => ({ album }))

@@ -1,3 +1,4 @@
+import { legacyArt } from './art'
 import { stripArtist } from './names'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { loadLibrary, persist, type Song, type Playlist, type TrackRef } from './storage'
@@ -26,7 +27,11 @@ export function combine(entry: Entry | undefined, r: Release): Entry {
     else albums[i] = { ...a, cover: a.cover || albums[i].cover }
   }
   return {
-    card: { ...r, albums, cover: r.cover || prior?.cover || albums[0]?.cover },
+    card: {
+      ...r,
+      albums,
+      cover: r.cover || prior?.cover || (albums.length === 1 || r.demo ? albums[0]?.cover : undefined),
+    },
     likes: entry?.likes || [],
     files: entry?.files || {},
     time: Date.now(),
@@ -121,9 +126,12 @@ export function useCollection() {
       const saved = await loadLibrary()
       const entries = Object.values(saved.records)
       for (const { card } of entries) {
-        if (!card.demo)
-          for (const album of card.albums)
-            for (const track of album.tracks) track.name = stripArtist(track.name, album.artist)
+        if (card.demo) continue
+        if (card.albums.length > 1 || legacyArt(card.artist, card.name)) delete card.cover
+        for (const album of card.albums) {
+          if (legacyArt(album.artist, album.name)) delete album.cover
+          for (const track of album.tracks) track.name = stripArtist(track.name, album.artist)
+        }
       }
       if (native) {
         const uris = entries.flatMap((e) => Object.values(e.files))

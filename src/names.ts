@@ -31,8 +31,16 @@ export function trimCut(raw: string) {
   return head.replace(/\s+\S+$/, '').trim()
 }
 
+// Release groups usually follow a separate dash, unlike a hyphen in a real title.
+const ripper = /\s*[-–—]\s*(?:Sc4r3cr0w|JWR|FLAC|YIFY|YTS|RARBG|PMEDIA|TGx|QxR)\s*$/i
+function withoutGroup(text: string) {
+  return text
+    .replace(ripper, '')
+    .replace(/\s+[-–—]\s+(?=[a-zA-Z0-9]{5,22}$)(?=\S*[a-zA-Z])(?=\S*\d)[a-zA-Z0-9]+$/, '')
+}
+
 export function cleanTerm(raw: string) {
-  const text = trimCut(base(raw)).replace(prefix, '')
+  const text = withoutGroup(trimCut(base(raw)).replace(prefix, ''))
   const stripped = text
     .replace(/^(?:0\d{1,2}\s+|\d{1,3}\s*[.)_-]\s*)/, '')
     .replace(/^(?:19|20)\d{2}\s*[-–—. ]+\s*(?=\S)/, '')
@@ -42,7 +50,7 @@ export function cleanTerm(raw: string) {
     .replace(/(?<=\S)\s+(?:44[.,]1|88(?:[.,]2)?|96|176[.,]4|192|320|384|448|640|768)$/, '')
     .replace(/^[\s.\-–—,]+|[\s.\-–—,]+$/g, '')
     .trim()
-  return stripped || text
+  return withoutGroup(stripped) || text
 }
 
 export function stripArtist(raw: string, artist: string) {
@@ -61,7 +69,11 @@ export function releaseName(raw: string) {
     /^(?:19|20)\d{2}\s*[-–—. ]+\s*(?=\S)/,
     '',
   )
-  const [first, ...rest] = text.replace(/^0\d\s+[-–—]\s+/, '').split(/\s+[–—-]\s+/)
+  const [first, ...rest] = withoutGroup(text)
+    .replace(/^0\d\s+[-–—]\s+/, '')
+    .split(/\s+[–—-]\s+/)
+  if (rest.length && /^(?:discography|дискография)(?:\s|$)/i.test(cleanTerm(rest[0])))
+    return { artist: cleanTerm(first), name: 'Дискография' }
   if (!rest.length && /\s(?:discography|дискография)/i.test(first))
     return { artist: cleanTerm(first), name: 'Дискография' }
   const artist = rest.length ? cleanTerm(first) : ''

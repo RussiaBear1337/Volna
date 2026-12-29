@@ -119,7 +119,7 @@ export function Card({ r, p, open, enqueue }: CardProps) {
     return () => observer.disconnect()
   }, [r.title, enqueue])
   const first = r.albums[0]
-  const src = first?.cover || artFor(r)
+  const src = (r.albums.length === 1 && first?.cover) || artFor(r)
   const colors = useColors(src)
   const current = first && p.same(first, p.index)
   return (
@@ -171,7 +171,7 @@ export function Detail({ r, album, p, back, pick }: DetailProps) {
       </div>
       <div className="details-layout">
         <div className="album-info">
-          <img src={artFor(a)} alt="" />
+          <img src={artFor(album || r)} alt="" />
           <div>
             <h1>
               {album?.name || r.name}

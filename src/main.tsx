@@ -4,6 +4,8 @@ import { artFor } from './ambient'
 import { attachBack, snapshot } from './gesture'
 import { PlaylistMenu } from './Playlists'
 import { CastSheet, CastContext, useCast } from './Cast'
+import { DiscographyView, useDiscography } from './DiscographyView'
+import { artistFor, candidateFor, type Edition } from './discography'
 import { comparable } from './names'
 import { bySeeds, releaseCaution, caution } from './surround'
 import { hydrate, preference, savePreference } from './storage'
@@ -64,6 +66,18 @@ function Volna() {
   const collection = useCollection()
   const [query, search] = useState('')
   const [submitted, submit] = useState('')
+  const [target, setTarget] = useState<Edition>()
+  const [catalogLimit, moreAlbums] = useState(3)
+  const catalogScroll = useRef(0)
+  const catalogUnder = useRef<HTMLElement | undefined>(undefined)
+  function selectEdition(next?: Edition) {
+    if (next) {
+      catalogScroll.current = window.scrollY
+      catalogUnder.current = snapshot()
+    }
+    setTarget(next)
+    requestAnimationFrame(() => window.scrollTo(0, next ? 0 : catalogScroll.current))
+  }
   const [visibleCount, showMore] = useState(48)
   const [refresh, reload] = useState(0)
   const [page, go] = useState<Page>(showDownloads ? 'saved' : 'home')
@@ -98,7 +112,12 @@ function Volna() {
   const input = useRef<HTMLInputElement>(null)
   const scroll = useRef(0)
   const player = usePlayer(config.demo, collection.localize)
-  const library = useLibrary(config, submitted, refresh, surround && !config.demo)
+  const catalogTerm = config.demo ? '' : submitted
+  const catalog = useDiscography(catalogTerm, surround, refresh)
+  const torrentQuery = target ? [target.artist, target.name].join(' ') : submitted
+  const artist = target?.artist || (submitted ? artistFor(submitted, catalog.rows) : undefined)
+  const library = useLibrary(config, torrentQuery, refresh, surround && !config.demo, artist)
+  useEffect(() => moreAlbums(3), [submitted, surround])
   useEffect(() => showMore(48), [submitted, refresh, surround, filter, config.hideFakes])
   const playingId = player.album?.origin?.id
   const reason = caution(player.info)
@@ -106,6 +125,13 @@ function Volna() {
     if (playingId && reason) library.flag(playingId, reason)
   }, [playingId, reason])
   const selected = useDetail(selection, config, index, library)
+  useEffect(() => {
+    if (!selected.removed) return
+    choose(undefined)
+    pick(undefined)
+    collection.tell('Раздача скрыта (нет отдельных треков)')
+    requestAnimationFrame(() => window.scrollTo(0, scroll.current))
+  }, [selected.removed])
   const detail = selected.release
   const album =
     detail &&
@@ -113,9 +139,11 @@ function Volna() {
       ? detail.albums[index]
       : selection?.album
         ? detail.albums.find((a) => albumId(a) === selection.album)
-        : detail.albums.length === 1
-          ? detail.albums[0]
-          : undefined)
+        : selected.matchIndex != null && selected.matchIndex >= 0
+          ? detail.albums[selected.matchIndex]
+          : detail.albums.length === 1
+            ? detail.albums[0]
+            : undefined)
   const currentArt = player.track?.art || (player.album && artFor(player.album))
   const focus = album || detail?.albums[0] || selection?.card
   const cover = full ? currentArt : focus ? artFor(focus) : currentArt
@@ -125,11 +153,13 @@ function Volna() {
   const items = useMemo(
     () =>
       select(
-        config.hideFakes ? library.results.filter((r) => !releaseCaution(r)) : library.results,
+        library.results.filter(
+          (r) => (!config.hideFakes || !releaseCaution(r)) && (!target || candidateFor(r, target)),
+        ),
         filter,
         config.demo ? query : '',
       ),
-    [library.results, filter, config.hideFakes, config.demo, query],
+    [library.results, filter, config.hideFakes, config.demo, query, target],
   )
   const popular = useMemo(() => {
     const albums = new Map<string, typeof items>()
@@ -153,6 +183,7 @@ function Volna() {
     player.refreshMetadata(detail)
     if (!selection.quick || quickStarted.current === selection) return
     quickStarted.current = selection
+    if (selection.target && selected.matchIndex === -1 && detail.albums.length > 1) return
     const a = album || detail.albums[0]
     const idx = selection.track ? a.tracks.findIndex((t) => trackId(t) === selection.track) : 0
     if (idx >= 0) void player.start(a, idx)
@@ -182,6 +213,7 @@ function Volna() {
     }
     if (next === 'home') {
       history.current = []
+      setTarget(undefined)
       setSurround(false)
     } else if (next !== page) {
       const stack = history.current
@@ -248,10 +280,15 @@ function Volna() {
       )
       return
     }
+    if (page === 'search' && target) {
+      if (slid) return reveal(() => setTarget(undefined), catalogScroll.current)
+      return selectEdition()
+    }
     const previous = history.current.pop()
     if (previous) {
       function restore() {
         if (!previous) return
+        if (previous.submitted !== submitted) setTarget(undefined)
         go(previous.page)
         search(previous.query)
         submit(previous.submitted)
@@ -269,10 +306,12 @@ function Volna() {
   }
   const below = useRef<HTMLElement | undefined>(undefined)
   below.current = selection
-    ? index === undefined
+    ? index === undefined || index < 0
       ? albumUnder.current
       : discUnder.current
-    : history.current.at(-1)?.screen
+    : page === 'search' && target
+      ? catalogUnder.current
+      : history.current.at(-1)?.screen
   const navigateRef = useRef(navigate)
   navigateRef.current = navigate
   const backRef = useRef(retreat)
@@ -337,6 +376,7 @@ function Volna() {
                     onSubmit={(e) => {
                       e.preventDefault()
                       navigate('search')
+                      setTarget(undefined)
                       submit(query.trim())
                       if (query.trim() === submitted) reload((n) => n + 1)
                       requestAnimationFrame(() => input.current?.blur())
@@ -357,6 +397,7 @@ function Volna() {
                         }
                       }}
                       onChange={(e) => {
+                        setTarget(undefined)
                         search(e.target.value)
                         if (!e.target.value) submit('')
                       }}
@@ -413,7 +454,14 @@ function Volna() {
                     p={player}
                     r={detail}
                     album={album}
-                    back={back}
+                    back={
+                      album && index === undefined && detail.albums.length > 1 && selection?.target
+                        ? () => {
+                            pick(-1)
+                            window.scrollTo(0, 0)
+                          }
+                        : back
+                    }
                     pick={(i) => {
                       discUnder.current = snapshot()
                       albumScroll.current = window.scrollY
@@ -468,7 +516,8 @@ function Volna() {
                   <>
                     <div className="heading">
                       <h1>
-                        {isSearch ? 'Поиск' : 'Новые раздачи'} <small>{items.length}</small>
+                        {isSearch ? 'Поиск' : 'Новые раздачи'}{' '}
+                        {(!isSearch || !catalogTerm) && <small>{items.length}</small>}
                       </h1>
                       <div className="tools sorting">
                         {menu && (
@@ -570,6 +619,25 @@ function Volna() {
                         Dolby Atmos / 5.1
                       </button>
                     )}
+                    {isSearch && !!catalogTerm && (
+                      <>
+                        <DiscographyView
+                          state={catalog}
+                          region={config.region}
+                          target={target}
+                          pick={selectEdition}
+                          limit={catalogLimit}
+                          more={moreAlbums}
+                          surround={surround}
+                        />
+                        <div className="catalog-heading torrent-heading">
+                          <h2>
+                            Раздачи <small>{items.length}</small>
+                          </h2>
+                          {target && <small>Включая дискографии</small>}
+                        </div>
+                      </>
+                    )}
                     {popular.length > 0 && (
                       <section className="popular">
                         <div className="playlist-heading">
@@ -616,7 +684,7 @@ function Volna() {
                           p={player}
                           r={r}
                           key={r.id}
-                          open={(quick) => open({ card: r, quick })}
+                          open={(quick) => open({ card: r, quick, target })}
                         />
                       ))}
                     </div>

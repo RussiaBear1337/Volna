@@ -1,8 +1,9 @@
+import { artistFor } from './discography'
 import { converter, isFull } from './native'
 import { codecTag } from './quality'
 import { swarm, ec3Box, profileFor } from './surround'
 import { native, request } from './http'
-import { publicSearch, canonicalHash, searchTimeout, type Region } from './publicSearch'
+import { publicSearch, canonicalHash, searchTimeout, type Region, type FeedCache } from './publicSearch'
 export { native } from './http'
 import { service } from './bridge'
 import {
@@ -123,11 +124,17 @@ export async function verify(hit: Candidate, base: string, signal: AbortSignal) 
   let info = await post({ action: 'add', link: hit.link, save_to_db: false, category: 'music' })
   if (!info.hash) throw Error('Нет хеша TorrServe')
   for (let i = 0; !info.file_stats?.length && i < 12; i++) {
+    // TorrServe omits file_stats while resolving metadata (stat 0/1).
+    if (Array.isArray(info.file_stats) && (info.stat == null || info.stat === 2 || info.stat === 3))
+      return null
     await new Promise((resolve) => setTimeout(resolve, 900))
     signal.throwIfAborted()
     info = await post({ action: 'get', hash: info.hash })
   }
-  if (!info.file_stats?.length) throw Error('Нет списка файлов')
+  if (!info.file_stats?.length) {
+    if (Array.isArray(info.file_stats) && info.stat !== 0 && info.stat !== 1) return null
+    throw Error('Нет списка файлов')
+  }
   return inspect(hit, info, base)
 }
 
@@ -137,6 +144,8 @@ async function findCandidates(
   signal: AbortSignal,
   publish: (hits: Candidate[]) => void,
   surround = false,
+  artist?: string,
+  cache?: FeedCache,
 ) {
   const extra =
     config.provider === 'auto'
@@ -144,8 +153,8 @@ async function findCandidates(
       : {
           name: config.provider,
           privateResult: (row: Hit) => candidate(row, config),
-          async read() {
-            const { url, headers } = searchParams(config, query)
+          async read(term: string) {
+            const { url, headers } = searchParams(config, term)
             const data = await request<Hit[] | { Results: Hit[] }>(
               url,
               signal,
@@ -159,7 +168,14 @@ async function findCandidates(
             return rows
           },
         }
-  return publicSearch(query, signal, publish, { region: config.region, proxy: config.proxy, extra, surround })
+  return publicSearch(query, signal, publish, {
+    region: config.region,
+    proxy: config.proxy,
+    extra,
+    surround,
+    artist,
+    cache,
+  })
 }
 
 export function preview(hit: Candidate): Release {
@@ -179,6 +195,8 @@ export async function search(
   signal: AbortSignal,
   onBatch: (items: Release[]) => void = () => {},
   surround = false,
+  artist?: string,
+  cache?: FeedCache,
 ) {
   function batch(hits: Candidate[]) {
     signal.throwIfAborted()
@@ -187,7 +205,15 @@ export async function search(
     onBatch(cards)
     return cards
   }
-  const { candidates, unavailable } = await findCandidates(config, query, signal, batch, surround)
+  const { candidates, unavailable } = await findCandidates(
+    config,
+    query,
+    signal,
+    batch,
+    surround,
+    artist ?? artistFor(query, []),
+    cache,
+  )
   return { items: batch(candidates), unavailable }
 }
 

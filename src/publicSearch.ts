@@ -1,13 +1,22 @@
 import { bySeeds, swarm, queries, audioTags } from './surround'
-import { describe, safeTitle, type Candidate } from './catalog'
+import { describe, brokenTitle, safeTitle, type Candidate } from './catalog'
 import { request } from './http'
+import { isBox } from './discography'
 import { bytes, parseListings, detailsHash } from './htmlSearch'
 
 export type Region = 'ru' | 'global'
 type Row = Record<string, unknown>
 type Feed = { source: string; rows: Row[]; privateResult?: (row: Row) => Candidate | null }
-type Source = { name: string; read: () => Promise<Row[]>; privateResult?: Feed['privateResult'] }
-type Options = { region: Region; proxy?: string; extra?: Source; surround?: boolean }
+type Source = { name: string; read: (term: string) => Promise<Row[]>; privateResult?: Feed['privateResult'] }
+export type FeedCache = Map<string, { time: number; rows: Row[] }>
+type Options = {
+  cache?: FeedCache
+  region: Region
+  proxy?: string
+  extra?: Source
+  surround?: boolean
+  artist?: string
+}
 const audio =
   /(?:^|[^a-z0-9])(?:flac|mp3|alac|atmos|5[.,]1|7[.,]1|truehd|dts|sacd|mlp|surround|blu[ .-]?ray audio|pure audio|e[ .-]?ac-?3|joc|quad|wav|wavpack|aiff|m4a|ape|ds[fd]|dsd\d*|ogg|opus|music|lossless|discography|cd[ .-]?rip|vinyl[ .-]?rip|\d{2,3}\s*k(?:bps|bit\/s)|дискография|потреково)(?![a-z0-9])/i
 const unrelated =
@@ -121,7 +130,7 @@ function toCandidate(row: Row, source: string, title: string, hash?: string): Ca
   if (bay && category && !['101', '104'].includes(category)) return
   const music = /(?:audio|music|lossless|^10[14]$|\b100[012]000\b)/i.test(category)
   const knabenAudio = source.startsWith('Knaben') && source !== 'Knaben · Web'
-  if (!bay && !knabenAudio && source !== 'Прокси' && !music && !audio.test(title)) return
+  if (!bay && !knabenAudio && source !== 'Прокси' && !music && !audio.test(title) && !isBox(title)) return
   const detail = row.swarm as Row | undefined
   const dateValue = row.added ?? row.created_unix ?? row.created ?? row.date ?? row.imported ?? row.createdAt
   const seconds = count(dateValue)
@@ -145,6 +154,7 @@ function mergeFeed(
   blocked: Set<string>,
   { source, rows, privateResult }: Feed,
 ) {
+  let changed = false
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue
     const hash = infoHash(row)
@@ -156,10 +166,12 @@ function mergeFeed(
       /no results (returned|found)/i.test(title)
     )
       continue
+    // A clipped caption is local to that indexer. A CUE or software tag invalidates the hash.
+    if (brokenTitle(title)) continue
     if (!safeTitle(title)) {
       if (hash) {
         blocked.add(hash)
-        best.delete(hash)
+        if (best.delete(hash)) changed = true
       }
       continue
     }
@@ -169,6 +181,15 @@ function mergeFeed(
     const key = hash || hit.link
     const previous = best.get(key)
     const winner = previous && previous.seeds >= hit.seeds ? previous : hit
+    if (
+      previous &&
+      winner === previous &&
+      (previous.size || !hit.size) &&
+      (!hit.caution || previous.caution) &&
+      (hit.tags || []).every((t) => previous.tags?.includes(t))
+    )
+      continue
+    changed = true
     best.set(key, {
       ...winner,
       hash,
@@ -177,6 +198,7 @@ function mergeFeed(
       tags: [...new Set([...(previous?.tags || []), ...(hit.tags || [])])],
     })
   }
+  return changed
 }
 
 export function combinePublic(feeds: Feed[]) {
@@ -187,11 +209,11 @@ export function combinePublic(feeds: Feed[]) {
 }
 
 export const searchTimeout = 4000
-export async function publicSearch(
+function sourcesFor(
   query: string,
   signal: AbortSignal,
-  publish?: (hits: Candidate[]) => void,
-  options: Options = { region: 'ru' },
+  options: Options,
+  details: Map<string, Promise<string | undefined>>,
 ) {
   signal.throwIfAborted()
   const term = query.trim() || 'FLAC'
@@ -232,16 +254,15 @@ export async function publicSearch(
               missing.slice(0, 3).map(async (r) => {
                 const remaining = deadline - Date.now()
                 if (remaining <= 0 || !r.path) return
-                const page = await request<string>(
-                  new URL(url).origin + r.path,
-                  signal,
-                  {},
-                  undefined,
-                  false,
-                  remaining,
-                  true,
-                )
-                r.hash = detailsHash(page)
+                const path = new URL(url).origin + r.path
+                let lookup = details.get(path)
+                if (!lookup) {
+                  lookup = request<string>(path, signal, {}, undefined, false, remaining, true).then(
+                    detailsHash,
+                  )
+                  details.set(path, lookup)
+                }
+                r.hash = await lookup
               }),
             )
           }
@@ -278,19 +299,73 @@ export async function publicSearch(
       },
     })
   if (options.extra) sources.push(options.extra)
+  return sources
+}
+
+export function additionalTerms(query: string, artist?: string) {
+  if (!artist?.trim() || !query.trim()) return []
+  return ['Discography', '5.1', 'Atmos', 'SACD', 'DTS']
+    .map((tag) => artist.trim() + ' ' + tag)
+    .filter((term) => term.toLowerCase() !== query.trim().toLowerCase())
+}
+export async function publicSearch(
+  query: string,
+  signal: AbortSignal,
+  publish?: (hits: Candidate[]) => void,
+  options: Options = { region: 'ru' },
+) {
+  signal.throwIfAborted()
+  const details = new Map<string, Promise<string | undefined>>()
   const best = new Map<string, Candidate>()
   const blocked = new Set<string>()
-  const combined = () => [...best.values()].filter((h) => !options.surround || h.tags?.length).sort(bySeeds)
-  const results = await Promise.allSettled(
-    sources.map(async ({ name, read, privateResult }) => {
-      const rows = await read()
+  const combined = () =>
+    [...best.values()].filter((h) => !options.surround || h.tags?.length || isBox(h.title)).sort(bySeeds)
+  const success = new Set<string>()
+  const failed = new Set<string>()
+  const primary = sourcesFor(query, signal, options, details)
+  const extra = new Map<string, { source: Source; term: string }[]>()
+  for (const term of additionalTerms(query, options.artist)) {
+    for (const source of sourcesFor(term, signal, { ...options, surround: false }, details)) {
+      const tasks = extra.get(source.name) || []
+      tasks.push({ source, term })
+      extra.set(source.name, tasks)
+    }
+  }
+  async function run({ name, read, privateResult }: Source, term: string) {
+    signal.throwIfAborted()
+    try {
+      const cache = options.cache
+      const key = JSON.stringify([name, term])
+      const cached = cache?.get(key)
+      const fresh = cached && Date.now() - cached.time < 60000
+      const rows = fresh ? cached.rows : await read(term)
       signal.throwIfAborted()
-      mergeFeed(best, blocked, { source: name, rows, privateResult })
-      if (rows.length) publish?.(combined())
-    }),
-  )
+      if (cache && !fresh && rows.length <= 200) {
+        if (cache.size >= 240) cache.delete(cache.keys().next().value!)
+        cache.set(key, { time: Date.now(), rows })
+      }
+      success.add(name)
+      if (rows.length && mergeFeed(best, blocked, { source: name, rows, privateResult }))
+        publish?.(combined())
+    } catch {
+      signal.throwIfAborted()
+      failed.add(name)
+    }
+  }
+  // Start the literal query on every tracker. Two additional lanes per source
+  // keep discography searches concurrent without flooding Android's HTTP pool.
+  async function lane(tasks: { source: Source; term: string }[]) {
+    while (tasks.length && !signal.aborted) {
+      const next = tasks.shift()!
+      await run(next.source, next.term)
+      if (failed.has(next.source.name) && !success.has(next.source.name)) break
+    }
+  }
+  await Promise.allSettled([
+    ...primary.map((source) => run(source, query)),
+    ...[...extra.values()].flatMap((tasks) => [lane(tasks), lane(tasks)]),
+  ])
   signal.throwIfAborted()
-  const unavailable = sources.filter((_, i) => results[i].status === 'rejected').map((s) => s.name)
-  if (unavailable.length === sources.length) throw Error('Нет доступных каталогов')
-  return { candidates: combined(), unavailable }
+  if (!success.size) throw Error('Нет доступных каталогов')
+  return { candidates: combined(), unavailable: [...failed].filter((name) => !success.has(name)) }
 }

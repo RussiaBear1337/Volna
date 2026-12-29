@@ -2996,3 +2996,99 @@ button:disabled {
     gap: clamp(7px, 1.5dvh, 18px);
   }
 }
+.official,
+.catalog-focus {
+  margin: 4px 0 22px;
+  padding: 0 0 17px;
+  border-bottom: 1px solid var(--line);
+}
+.catalog-heading,
+.catalog-heading h2,
+.catalog-more,
+.catalog-focus > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.catalog-heading {
+  margin: 0 0 14px;
+  justify-content: space-between;
+}
+.catalog-heading h2,
+.catalog-focus h2 {
+  font-size: clamp(16px, 4.2vw, 21px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.catalog-heading h2 svg,
+.catalog-more,
+.catalog-focus small,
+.album-catalog small {
+  color: var(--accent);
+}
+.catalog-heading small,
+.album-catalog span,
+.catalog-focus p,
+.official p {
+  color: var(--muted);
+  font-size: clamp(11px, 3vw, 13px);
+  font-weight: 500;
+}
+.official p {
+  margin: -3px 0 12px;
+}
+.album-catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(158px, 30%), 1fr));
+  gap: 18px clamp(9px, 2.7vw, 20px);
+}
+.album-catalog button,
+.catalog-focus > div > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.album-catalog img,
+.catalog-focus img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 14px;
+  background: var(--line);
+  box-shadow: 0 6px 16px #0002;
+}
+.album-catalog strong {
+  font-size: clamp(12px, 3.2vw, 15px);
+  line-height: 1.28;
+  margin: 10px 0 4px;
+  letter-spacing: -0.01em;
+}
+.album-catalog small,
+.catalog-focus small {
+  font-size: 11px;
+  font-weight: 750;
+  margin-top: 5px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  padding: 3px 6px;
+  border-radius: 7px;
+}
+.catalog-more {
+  margin: 14px auto -8px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.catalog-focus > div {
+  gap: 16px;
+  margin-top: 12px;
+}
+.catalog-focus img {
+  width: clamp(86px, 26vw, 144px);
+}
+.catalog-focus p {
+  margin-top: 5px;
+  font-size: 14px;
+}
